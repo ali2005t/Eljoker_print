@@ -1,0 +1,6 @@
+{
+  "name": "الجوكر برنت",
+  "description": "الجوكر برنت للطباعة ودروع التكريم والأختام وفيستات الأمن الصناعي وتجهيز الشركات والمصانع مع توصيل لجميع محافظات مصر.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

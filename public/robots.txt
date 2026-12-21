@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://eljoker_print.online/sitemap.xml
+Host: https://eljoker_print.online
