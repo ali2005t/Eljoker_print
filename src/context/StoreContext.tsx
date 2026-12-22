@@ -8,6 +8,9 @@ import {
 } from 'react';
 import {
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   type User,
@@ -36,6 +39,46 @@ import {
   type StorefrontProduct,
 } from '../types/store';
 
+function extractAuthErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
+    return err.code;
+  }
+  return '';
+}
+
+function mapFirebaseAuthError(err: unknown): string | null {
+  const code = extractAuthErrorCode(err);
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return null;
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+    case 'auth/invalid-email':
+      return 'صيغة البريد الإلكتروني غير صحيحة.';
+    case 'auth/missing-password':
+      return 'يرجى إدخال كلمة المرور.';
+    case 'auth/user-disabled':
+      return 'تم تعطيل هذا الحساب. يرجى مراجعة لوحة تحكم Firebase.';
+    case 'auth/too-many-requests':
+      return 'محاولات كثيرة متتالية. يرجى الانتظار قليلًا ثم المحاولة مرة أخرى.';
+    case 'auth/operation-not-allowed':
+      return 'طريقة تسجيل الدخول هذه غير مفعّلة بعد في Firebase Console (Authentication → Sign-in method).';
+    case 'auth/unauthorized-domain':
+      return 'هذا النطاق غير مضاف إلى Authorized domains في Firebase Console.';
+    case 'auth/popup-blocked':
+      return 'قام المتصفح بحظر نافذة تسجيل الدخول. اسمح بالنوافذ المنبثقة أو استخدم البريد الإلكتروني وكلمة المرور.';
+    case 'auth/network-request-failed':
+      return 'تعذّر الاتصال بالخادم. تحقق من اتصال الإنترنت وحاول مرة أخرى.';
+    default:
+      return code
+        ? `تعذّر تسجيل الدخول حاليًا (${code}). يرجى المحاولة مرة أخرى.`
+        : 'تعذّر تسجيل الدخول حاليًا. يرجى المحاولة مرة أخرى.';
+  }
+}
+
 interface StoreContextValue {
   products: StorefrontProduct[];
   paymentMethods: PaymentMethodRecord[];
@@ -47,9 +90,17 @@ interface StoreContextValue {
   user: User | null;
   isAdmin: boolean;
   isDeveloper: boolean;
+  authLoading: boolean;
   authError: string;
+  authSuccess: string;
+  clearAuthMessages: () => void;
   signInAdmin: () => Promise<void>;
+  signInAdminWithEmail: (email: string, password: string) => Promise<void>;
   signInDeveloper: () => Promise<void>;
+  signInDeveloperWithEmail: (email: string, password: string) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<boolean>;
+  resendVerificationEmail: () => Promise<boolean>;
+  refreshAuthStatus: () => Promise<void>;
   signOutAdmin: () => Promise<void>;
 }
 
@@ -72,7 +123,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [isDeveloper, setIsDeveloper] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [authSuccess, setAuthSuccess] = useState('');
+
+  const clearAuthMessages = useCallback(() => {
+    setAuthError('');
+    setAuthSuccess('');
+  }, []);
 
   const refreshCatalog = useCallback(async () => {
     setCatalogLoading(true);
@@ -153,17 +211,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return unsubscribe;
   }, []);
 
-  const signInAdmin = useCallback(async () => {
-    setAuthError('');
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
+  const evaluateSignedInUser = useCallback(
+    async (signedInUser: User, role: 'admin' | 'developer') => {
+      if (!signedInUser.emailVerified) {
+        setIsAdmin(false);
+        setIsDeveloper(false);
+        setAuthError(
+          'يجب تأكيد البريد الإلكتروني أولًا لتفعيل الصلاحيات. افتح رابط التفعيل المرسل لبريدك (أو اضغط «إعادة إرسال رابط التفعيل») ثم حدّث الحالة.'
+        );
+        return;
+      }
+
+      if (role === 'developer') {
+        const devOk = await checkIsDeveloperUser(
+          signedInUser.email,
+          signedInUser.emailVerified
+        );
+        setIsDeveloper(devOk);
+        if (devOk) setIsAdmin(true);
+        if (!devOk) {
+          setAuthError('هذا الحساب غير مصرّح له بالدخول للوحة تحكم المطور.');
+        }
+        return;
+      }
+
       const [adminOk, devOk] = await Promise.all([
         checkIsAdminUser(
-          cred.user.uid,
-          cred.user.email,
-          cred.user.emailVerified
+          signedInUser.uid,
+          signedInUser.email,
+          signedInUser.emailVerified
         ),
-        checkIsDeveloperUser(cred.user.email, cred.user.emailVerified),
+        checkIsDeveloperUser(signedInUser.email, signedInUser.emailVerified),
       ]);
       setIsAdmin(adminOk);
       setIsDeveloper(devOk);
@@ -172,41 +250,168 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           'هذا الحساب غير مصرّح له بالدخول للوحة التحكم. يرجى تسجيل الدخول بحساب الإدارة.'
         );
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user')) return;
-      setAuthError('تعذّر تسجيل الدخول حاليًا. يرجى المحاولة مرة أخرى.');
-    }
-  }, []);
+    },
+    []
+  );
 
-  const signInDeveloper = useCallback(async () => {
-    setAuthError('');
+  const signInAdmin = useCallback(async () => {
+    clearAuthMessages();
+    setAuthLoading(true);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
-      const devOk = await checkIsDeveloperUser(
-        cred.user.email,
-        cred.user.emailVerified
-      );
-      setIsDeveloper(devOk);
-      if (devOk) setIsAdmin(true);
-      if (!devOk) {
-        setAuthError(
-          'هذا الحساب غير مصرّح له بالدخول للوحة تحكم المطور.'
-        );
+      await evaluateSignedInUser(cred.user, 'admin');
+    } catch (err) {
+      const mapped = mapFirebaseAuthError(err);
+      if (mapped) setAuthError(mapped);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, [clearAuthMessages, evaluateSignedInUser]);
+
+  const signInAdminWithEmail = useCallback(
+    async (email: string, password: string) => {
+      clearAuthMessages();
+      const cleanEmail = email.trim();
+      if (!cleanEmail || !password) {
+        setAuthError('يرجى إدخال البريد الإلكتروني وكلمة المرور.');
+        return;
+      }
+      setAuthLoading(true);
+      try {
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        await evaluateSignedInUser(cred.user, 'admin');
+      } catch (err) {
+        const mapped = mapFirebaseAuthError(err);
+        if (mapped) setAuthError(mapped);
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    [clearAuthMessages, evaluateSignedInUser]
+  );
+
+  const signInDeveloper = useCallback(async () => {
+    clearAuthMessages();
+    setAuthLoading(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      await evaluateSignedInUser(cred.user, 'developer');
+    } catch (err) {
+      const mapped = mapFirebaseAuthError(err);
+      if (mapped) setAuthError(mapped);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, [clearAuthMessages, evaluateSignedInUser]);
+
+  const signInDeveloperWithEmail = useCallback(
+    async (email: string, password: string) => {
+      clearAuthMessages();
+      const cleanEmail = email.trim();
+      if (!cleanEmail || !password) {
+        setAuthError('يرجى إدخال البريد الإلكتروني وكلمة المرور.');
+        return;
+      }
+      setAuthLoading(true);
+      try {
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        await evaluateSignedInUser(cred.user, 'developer');
+      } catch (err) {
+        const mapped = mapFirebaseAuthError(err);
+        if (mapped) setAuthError(mapped);
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    [clearAuthMessages, evaluateSignedInUser]
+  );
+
+  const sendPasswordReset = useCallback(
+    async (email: string): Promise<boolean> => {
+      clearAuthMessages();
+      const cleanEmail = email.trim();
+      if (!cleanEmail) {
+        setAuthError('اكتب بريدك الإلكتروني أولًا لإرسال رابط إعادة تعيين كلمة المرور.');
+        return false;
+      }
+      setAuthLoading(true);
+      try {
+        await sendPasswordResetEmail(auth, cleanEmail);
+        setAuthSuccess('تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني.');
+        return true;
+      } catch (err) {
+        const mapped = mapFirebaseAuthError(err);
+        if (mapped) setAuthError(mapped);
+        return false;
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    [clearAuthMessages]
+  );
+
+  const resendVerificationEmail = useCallback(async (): Promise<boolean> => {
+    clearAuthMessages();
+    const current = auth.currentUser;
+    if (!current) {
+      setAuthError('يرجى تسجيل الدخول أولًا لإرسال رابط التفعيل.');
+      return false;
+    }
+    setAuthLoading(true);
+    try {
+      await sendEmailVerification(current);
+      setAuthSuccess('تم إرسال رابط تأكيد البريد الإلكتروني. افتح بريدك (أو مجلد الرسائل غير المرغوب فيها) واضغط الرابط.');
+      return true;
+    } catch (err) {
+      const mapped = mapFirebaseAuthError(err);
+      if (mapped) setAuthError(mapped);
+      return false;
+    } finally {
+      setAuthLoading(false);
+    }
+  }, [clearAuthMessages]);
+
+  const refreshAuthStatus = useCallback(async () => {
+    clearAuthMessages();
+    const current = auth.currentUser;
+    if (!current) return;
+    setAuthLoading(true);
+    try {
+      await current.reload();
+      await current.getIdToken(true);
+      const refreshed = auth.currentUser;
+      setUser(refreshed);
+      if (refreshed) {
+        const [adminOk, devOk] = await Promise.all([
+          checkIsAdminUser(
+            refreshed.uid,
+            refreshed.email,
+            refreshed.emailVerified
+          ),
+          checkIsDeveloperUser(refreshed.email, refreshed.emailVerified),
+        ]);
+        setIsAdmin(adminOk);
+        setIsDeveloper(devOk);
+        if (!refreshed.emailVerified) {
+          setAuthError('البريد الإلكتروني لم يتم تأكيده بعد. افتح رابط التفعيل ثم أعد المحاولة.');
+        } else {
+          setAuthSuccess('تم التحقق من حالة الحساب بنجاح.');
+        }
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user')) return;
-      setAuthError('تعذّر تسجيل الدخول حاليًا. يرجى المحاولة مرة أخرى.');
+      const mapped = mapFirebaseAuthError(err);
+      if (mapped) setAuthError(mapped);
+    } finally {
+      setAuthLoading(false);
     }
-  }, []);
+  }, [clearAuthMessages]);
 
   const signOutAdmin = useCallback(async () => {
-    setAuthError('');
+    clearAuthMessages();
     await signOut(auth);
     setIsAdmin(false);
     setIsDeveloper(false);
-  }, []);
+  }, [clearAuthMessages]);
 
   return (
     <StoreContext.Provider
@@ -221,9 +426,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         user,
         isAdmin,
         isDeveloper,
+        authLoading,
         authError,
+        authSuccess,
+        clearAuthMessages,
         signInAdmin,
+        signInAdminWithEmail,
         signInDeveloper,
+        signInDeveloperWithEmail,
+        sendPasswordReset,
+        resendVerificationEmail,
+        refreshAuthStatus,
         signOutAdmin,
       }}
     >

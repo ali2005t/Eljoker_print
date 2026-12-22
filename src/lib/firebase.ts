@@ -1,5 +1,13 @@
-import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth } from 'firebase/auth';
+import { getApps, initializeApp } from 'firebase/app';
+import {
+  GoogleAuthProvider,
+  createUserWithEmailAndPassword,
+  getAuth,
+  inMemoryPersistence,
+  initializeAuth,
+  sendEmailVerification,
+  signOut,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -10,6 +18,63 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export type ProvisionAccountResult =
+  | 'created_email_sent'
+  | 'created_email_failed'
+  | 'already_exists';
+
+function getSecondaryAuth() {
+  const name = 'user-provisioner';
+  const existing = getApps().find((a) => a.name === name);
+  const secondaryApp = existing ?? initializeApp(firebaseConfig, name);
+  try {
+    return initializeAuth(secondaryApp, { persistence: inMemoryPersistence });
+  } catch {
+    return getAuth(secondaryApp);
+  }
+}
+
+export async function provisionEmailPasswordAccount(
+  email: string,
+  password: string
+): Promise<ProvisionAccountResult> {
+  const secondaryAuth = getSecondaryAuth();
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+    let emailSent = false;
+    try {
+      await sendEmailVerification(cred.user);
+      emailSent = true;
+    } catch {
+      emailSent = false;
+    }
+    await signOut(secondaryAuth);
+    return emailSent ? 'created_email_sent' : 'created_email_failed';
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
+    if (code === 'auth/email-already-in-use') {
+      return 'already_exists';
+    }
+    if (code === 'auth/weak-password') {
+      throw new Error('كلمة المرور ضعيفة، يجب ألا تقل عن 6 أحرف.');
+    }
+    if (code === 'auth/invalid-email') {
+      throw new Error('صيغة البريد الإلكتروني غير صحيحة.');
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'تسجيل الدخول بالبريد الإلكتروني وكلمة المرور غير مفعّل في Firebase Console (Authentication → Sign-in method).'
+      );
+    }
+    throw new Error(
+      code
+        ? `تعذّر إنشاء حساب الدخول (${code}).`
+        : 'تعذّر إنشاء حساب الدخول في Firebase Authentication.'
+    );
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

@@ -18,6 +18,7 @@ import {
 import { Package } from 'lucide-react';
 import { IMAGES, PRODUCTS, type ProductItem } from '../data/catalog';
 import {
+  DEFAULT_DEV_MESSAGE,
   DEFAULT_PAYMENT_METHODS,
   DEFAULT_SHIPPING_ZONES,
   DEFAULT_SITE_CONFIG,
@@ -35,6 +36,8 @@ import {
   type AdminEmailRecord,
   type AuditLogRecord,
   type DevEmailRecord,
+  type DevMessageRecord,
+  type DevMessageTone,
   type FirestoreProductDoc,
   type OrderRecord,
   type OrderStatus,
@@ -1256,6 +1259,16 @@ export function normalizeSiteConfig(raw?: Partial<SiteConfig> | null): SiteConfi
       raw.ordersPausedMessage?.trim() || DEFAULT_SITE_CONFIG.ordersPausedMessage,
     announcementEnabled: Boolean(raw.announcementEnabled),
     announcementText: raw.announcementText?.trim() ?? '',
+    announcementTone:
+      raw.announcementTone === 'emerald' ||
+      raw.announcementTone === 'rose' ||
+      raw.announcementTone === 'sky'
+        ? raw.announcementTone
+        : 'orange',
+    announcementUrl:
+      typeof raw.announcementUrl === 'string'
+        ? raw.announcementUrl.trim()
+        : DEFAULT_SITE_CONFIG.announcementUrl,
     subscriptionExpiresAt:
       typeof raw.subscriptionExpiresAt === 'string'
         ? raw.subscriptionExpiresAt.trim()
@@ -1279,6 +1292,15 @@ export function normalizeSiteConfig(raw?: Partial<SiteConfig> | null): SiteConfi
     featureAiReceiptCheck: raw.featureAiReceiptCheck !== false,
     featureShipping: raw.featureShipping !== false,
     featureProfits: raw.featureProfits !== false,
+    showIntroAnimation: raw.showIntroAnimation !== false,
+    showFloatingWhatsApp: raw.showFloatingWhatsApp !== false,
+    showPrices: raw.showPrices !== false,
+    showMarqueeStrip: raw.showMarqueeStrip !== false,
+    showWorkshopBanner: raw.showWorkshopBanner !== false,
+    showSafetyVests: raw.showSafetyVests !== false,
+    showStamps: raw.showStamps !== false,
+    showWhyUs: raw.showWhyUs !== false,
+    showBrandShowcase: raw.showBrandShowcase !== false,
     updatedBy: raw.updatedBy,
     updatedAt: raw.updatedAt,
   };
@@ -1305,40 +1327,87 @@ export function subscribePublicSiteConfig(
 export async function saveSiteConfigDeveloper(
   config: SiteConfig,
   auditNote?: string
-): Promise<void> {
+): Promise<{ usedLegacyFallback: boolean }> {
   const actor = auth.currentUser?.email?.toLowerCase() || BOOTSTRAPPED_ADMIN_EMAIL;
   const path = 'storeConfig/site';
   const rawExpiry = (config.subscriptionExpiresAt || '').trim();
   const safeExpiry = /^\d{4}-\d{2}-\d{2}$/.test(rawExpiry) ? rawExpiry : '';
+  const safeAnnouncementTone =
+    config.announcementTone === 'emerald' ||
+    config.announcementTone === 'rose' ||
+    config.announcementTone === 'sky'
+      ? config.announcementTone
+      : 'orange';
+  const rawAnnouncementUrl = trimTo(config.announcementUrl || '', 300);
+  const safeAnnouncementUrl =
+    rawAnnouncementUrl === '' ||
+    rawAnnouncementUrl.startsWith('/') ||
+    rawAnnouncementUrl.startsWith('https://') ||
+    rawAnnouncementUrl.startsWith('http://')
+      ? rawAnnouncementUrl
+      : '';
+
+  const corePayload = {
+    brandName: trimTo(config.brandName || DEFAULT_SITE_CONFIG.brandName, 80),
+    whatsappLocal: trimTo(config.whatsappLocal, 30),
+    facebookUrl: trimTo(config.facebookUrl, 300),
+    mapsUrl: trimTo(config.mapsUrl, 300),
+    address: trimTo(config.address, 240),
+    domain: trimTo(config.domain, 160),
+    maintenanceMode: Boolean(config.maintenanceMode),
+    maintenanceMessage: trimTo(config.maintenanceMessage, 400),
+    maintenanceReturnNote: trimTo(config.maintenanceReturnNote, 160),
+    ordersPaused: Boolean(config.ordersPaused),
+    ordersPausedMessage: trimTo(config.ordersPausedMessage, 300),
+    announcementEnabled: Boolean(config.announcementEnabled),
+    announcementText: trimTo(config.announcementText, 220),
+    subscriptionExpiresAt: safeExpiry,
+    subscriptionPlan: trimTo(config.subscriptionPlan || DEFAULT_SITE_CONFIG.subscriptionPlan, 80),
+    subscriptionAutoLock: Boolean(config.subscriptionAutoLock),
+    subscriptionWarnDays: Math.round(clampNum(Number(config.subscriptionWarnDays) || 7, 0, 90)),
+    supportWhatsApp: trimTo(config.supportWhatsApp || '', 30),
+    supportLabel: trimTo(config.supportLabel || DEFAULT_SITE_CONFIG.supportLabel, 60),
+    featureDirectOrder: config.featureDirectOrder !== false,
+    featureOrderTracking: config.featureOrderTracking !== false,
+    featureAiReceiptCheck: config.featureAiReceiptCheck !== false,
+    featureShipping: config.featureShipping !== false,
+    featureProfits: config.featureProfits !== false,
+    updatedBy: trimTo(actor, 160),
+    updatedAt: serverTimestamp(),
+  };
+
+  const fullPayload = {
+    ...corePayload,
+    announcementTone: safeAnnouncementTone,
+    announcementUrl: safeAnnouncementUrl,
+    showIntroAnimation: config.showIntroAnimation !== false,
+    showFloatingWhatsApp: config.showFloatingWhatsApp !== false,
+    showPrices: config.showPrices !== false,
+    showMarqueeStrip: config.showMarqueeStrip !== false,
+    showWorkshopBanner: config.showWorkshopBanner !== false,
+    showSafetyVests: config.showSafetyVests !== false,
+    showStamps: config.showStamps !== false,
+    showWhyUs: config.showWhyUs !== false,
+    showBrandShowcase: config.showBrandShowcase !== false,
+  };
+
   try {
-    await setDoc(doc(db, 'storeConfig', 'site'), {
-      brandName: trimTo(config.brandName || DEFAULT_SITE_CONFIG.brandName, 80),
-      whatsappLocal: trimTo(config.whatsappLocal, 30),
-      facebookUrl: trimTo(config.facebookUrl, 300),
-      mapsUrl: trimTo(config.mapsUrl, 300),
-      address: trimTo(config.address, 240),
-      domain: trimTo(config.domain, 160),
-      maintenanceMode: Boolean(config.maintenanceMode),
-      maintenanceMessage: trimTo(config.maintenanceMessage, 400),
-      maintenanceReturnNote: trimTo(config.maintenanceReturnNote, 160),
-      ordersPaused: Boolean(config.ordersPaused),
-      ordersPausedMessage: trimTo(config.ordersPausedMessage, 300),
-      announcementEnabled: Boolean(config.announcementEnabled),
-      announcementText: trimTo(config.announcementText, 220),
-      subscriptionExpiresAt: safeExpiry,
-      subscriptionPlan: trimTo(config.subscriptionPlan || DEFAULT_SITE_CONFIG.subscriptionPlan, 80),
-      subscriptionAutoLock: Boolean(config.subscriptionAutoLock),
-      subscriptionWarnDays: Math.round(clampNum(Number(config.subscriptionWarnDays) || 7, 0, 90)),
-      supportWhatsApp: trimTo(config.supportWhatsApp || '', 30),
-      supportLabel: trimTo(config.supportLabel || DEFAULT_SITE_CONFIG.supportLabel, 60),
-      featureDirectOrder: config.featureDirectOrder !== false,
-      featureOrderTracking: config.featureOrderTracking !== false,
-      featureAiReceiptCheck: config.featureAiReceiptCheck !== false,
-      featureShipping: config.featureShipping !== false,
-      featureProfits: config.featureProfits !== false,
-      updatedBy: trimTo(actor, 160),
-      updatedAt: serverTimestamp(),
-    });
+    let usedLegacyFallback = false;
+    try {
+      await setDoc(doc(db, 'storeConfig', 'site'), fullPayload);
+    } catch (firstErr) {
+      const code =
+        firstErr && typeof firstErr === 'object' && 'code' in firstErr
+          ? String(firstErr.code)
+          : '';
+      const msg = firstErr instanceof Error ? firstErr.message : '';
+      if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+        await setDoc(doc(db, 'storeConfig', 'site'), corePayload);
+        usedLegacyFallback = true;
+      } else {
+        throw firstErr;
+      }
+    }
     void logAuditEvent(
       'تحديث إعدادات الموقع',
       'storeConfig/site',
@@ -1346,6 +1415,7 @@ export async function saveSiteConfigDeveloper(
         `الصيانة: ${config.maintenanceMode ? 'مفعّلة' : 'مغلقة'} | الاشتراك: ${safeExpiry || 'مفتوح'}`,
       'developer'
     );
+    return { usedLegacyFallback };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -1605,5 +1675,111 @@ export async function removeDevEmail(rawEmail: string): Promise<void> {
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function normalizeDevMessage(
+  raw?: Partial<DevMessageRecord> | null
+): DevMessageRecord {
+  if (!raw) return DEFAULT_DEV_MESSAGE;
+  const tone: DevMessageTone =
+    raw.tone === 'warning' || raw.tone === 'urgent' || raw.tone === 'success'
+      ? raw.tone
+      : 'info';
+  return {
+    enabled: Boolean(raw.enabled),
+    title: trimTo(raw.title || DEFAULT_DEV_MESSAGE.title, 80),
+    body: trimTo(raw.body || '', 800),
+    tone,
+    buttonLabel: trimTo(raw.buttonLabel || '', 50),
+    buttonUrl: trimTo(raw.buttonUrl || '', 300),
+    messageId: trimTo(raw.messageId || '', 64),
+    updatedBy: raw.updatedBy,
+    updatedAt: raw.updatedAt,
+  };
+}
+
+export function subscribeDevMessage(
+  onData: (msg: DevMessageRecord) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'storeConfig', 'devMessage'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(DEFAULT_DEV_MESSAGE);
+        return;
+      }
+      onData(normalizeDevMessage(snap.data() as Partial<DevMessageRecord>));
+    },
+    () => {
+      onData(DEFAULT_DEV_MESSAGE);
+    }
+  );
+}
+
+export async function saveDevMessageDeveloper(
+  msg: Omit<DevMessageRecord, 'messageId' | 'updatedBy' | 'updatedAt'>,
+  keepExistingMessageId?: string
+): Promise<DevMessageRecord> {
+  const actor = auth.currentUser?.email?.toLowerCase() || BOOTSTRAPPED_ADMIN_EMAIL;
+  const path = 'storeConfig/devMessage';
+  const safeTone: DevMessageTone =
+    msg.tone === 'warning' || msg.tone === 'urgent' || msg.tone === 'success'
+      ? msg.tone
+      : 'info';
+  const rawUrl = trimTo(msg.buttonUrl || '', 300);
+  const safeUrl =
+    rawUrl === '' ||
+    rawUrl.startsWith('/') ||
+    rawUrl.startsWith('https://') ||
+    rawUrl.startsWith('http://')
+      ? rawUrl
+      : '';
+  const messageId =
+    keepExistingMessageId && keepExistingMessageId.length >= 4
+      ? trimTo(keepExistingMessageId, 64)
+      : `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  const payload = {
+    enabled: Boolean(msg.enabled),
+    title: trimTo(msg.title || DEFAULT_DEV_MESSAGE.title, 80),
+    body: trimTo(msg.body || '', 800),
+    tone: safeTone,
+    buttonLabel: trimTo(msg.buttonLabel || '', 50),
+    buttonUrl: safeUrl,
+    messageId,
+    updatedBy: trimTo(actor, 160),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'storeConfig', 'devMessage'), payload);
+    void logAuditEvent(
+      msg.enabled ? 'إرسال رسالة للعميل' : 'إخفاء رسالة المطور',
+      'storeConfig/devMessage',
+      msg.enabled
+        ? `العنوان: ${payload.title}`
+        : 'تم إيقاف عرض الرسالة داخل لوحة العميل',
+      'developer'
+    );
+    return {
+      ...payload,
+      updatedAt: new Date(),
+    };
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String(error.code)
+        : '';
+    const errMsg = error instanceof Error ? error.message : '';
+    if (
+      code === 'permission-denied' ||
+      errMsg.includes('Missing or insufficient permissions')
+    ) {
+      throw new Error(
+        'لتفعيل رسائل المطور للعميل، انشر ملف firestore.rules المحدّث في Firebase Console أولًا (Firestore → Rules → Publish).'
+      );
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

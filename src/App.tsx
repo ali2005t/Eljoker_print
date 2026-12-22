@@ -72,39 +72,112 @@ function normalizeDevTab(raw?: string): DevTab {
   }
 }
 
-function parseRouteFromHash(): RouteState {
-  if (typeof window === 'undefined') return { view: 'home' };
-  const hash = window.location.hash;
-  const devMatch = hash.match(/^#\/dev(?:\/([a-z]+))?\/?$/i);
+function normalizePathString(rawPath: string): string {
+  let decoded = rawPath;
+  try {
+    decoded = decodeURIComponent(rawPath);
+  } catch {
+    decoded = rawPath;
+  }
+  const cleaned = decoded
+    .split('/')
+    .map((segment) => segment.trim())
+    .filter(Boolean)
+    .join('/');
+  return cleaned ? `/${cleaned}` : '/';
+}
+
+function parsePath(rawPath: string): RouteState {
+  const path = normalizePathString(rawPath);
+  const devMatch = path.match(/^\/(?:dev|developer)(?:\/([a-z]+))?$/i);
   if (devMatch) {
     return { view: 'dev', tab: normalizeDevTab(devMatch[1]) };
   }
-  const adminMatch = hash.match(/^#\/admin(?:\/([a-z]+))?\/?$/i);
+  const adminMatch = path.match(/^\/admin(?:\/([a-z]+))?$/i);
   if (adminMatch) {
     const parsed = normalizeAdminRoute(adminMatch[1]);
     return { view: 'admin', tab: parsed.tab, settingsView: parsed.settingsView };
   }
-  const trackMatch = hash.match(/^#\/track(?:\/([A-Za-z0-9-]+))?\/?$/i);
+  const trackMatch = path.match(/^\/track(?:\/([A-Za-z0-9-]+))?$/i);
   if (trackMatch) {
     return { view: 'track', code: trackMatch[1]?.toUpperCase() };
   }
-  const match = hash.match(/^#\/product\/([a-zA-Z0-9_-]+)$/);
-  if (match) {
-    return { view: 'product', productId: match[1] };
+  const productMatch = path.match(/^\/product\/([a-zA-Z0-9_-]+)$/);
+  if (productMatch) {
+    return { view: 'product', productId: productMatch[1] };
   }
   return { view: 'home' };
 }
 
+function getLegacyHashRedirectPath(): string | null {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash;
+  if (!hash) return null;
+  const cleanedHash = hash.trim().toLowerCase();
+  if (cleanedHash === '#dev' || cleanedHash === '#developer') return '/dev';
+  if (cleanedHash === '#admin') return '/admin';
+  if (cleanedHash === '#track') return '/track';
+  if (!hash.startsWith('#/')) return null;
+  const candidate = normalizePathString(hash.slice(1));
+  if (/^\/(dev|developer|admin|track|product)(\/|$)/i.test(candidate)) {
+    return candidate;
+  }
+  return null;
+}
+
+function parseRouteFromLocation(): RouteState {
+  if (typeof window === 'undefined') return { view: 'home' };
+  const normalizedPath = normalizePathString(window.location.pathname);
+  if (normalizedPath !== '/') {
+    return parsePath(normalizedPath);
+  }
+  const legacy = getLegacyHashRedirectPath();
+  if (legacy) {
+    return parsePath(legacy);
+  }
+  return parsePath(normalizedPath);
+}
+
+const ANNOUNCEMENT_TONE_CLASSES: Record<string, string> = {
+  orange: 'bg-[#FF6A13] text-white',
+  emerald: 'bg-emerald-600 text-white',
+  rose: 'bg-rose-600 text-white',
+  sky: 'bg-sky-600 text-white',
+};
+
 function AppShell() {
-  const { products, catalogLoading, siteConfig } = useStore();
-  const [route, setRoute] = useState<RouteState>(() => parseRouteFromHash());
+  const { products, catalogLoading, siteConfig, isDeveloper } = useStore();
+  const [route, setRoute] = useState<RouteState>(() => parseRouteFromLocation());
   const [showIntro, setShowIntro] = useState<boolean>(
-    () => parseRouteFromHash().view === 'home' && !siteConfig.maintenanceMode
+    () =>
+      parseRouteFromLocation().view === 'home' &&
+      !siteConfig.maintenanceMode &&
+      siteConfig.showIntroAnimation !== false
   );
 
   useEffect(() => {
-    const onHashChange = () => {
-      const next = parseRouteFromHash();
+    const syncCleanUrl = () => {
+      const normalized = normalizePathString(window.location.pathname);
+      const legacy = getLegacyHashRedirectPath();
+      if (normalized === '/' && legacy) {
+        window.history.replaceState(null, '', legacy);
+      } else if (normalized !== '/' && legacy) {
+        // Drop stale route hash so it can never hijack a clean path like /dev
+        window.history.replaceState(null, '', `${normalized}${window.location.search}`);
+      } else if (window.location.pathname !== normalized) {
+        window.history.replaceState(
+          null,
+          '',
+          `${normalized}${window.location.search}${window.location.hash}`
+        );
+      }
+    };
+
+    syncCleanUrl();
+
+    const syncRoute = () => {
+      syncCleanUrl();
+      const next = parseRouteFromLocation();
       setRoute(next);
       if (next.view !== 'home') {
         setShowIntro(false);
@@ -112,9 +185,19 @@ function AppShell() {
       }
     };
 
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
   }, []);
+
+  useEffect(() => {
+    if (siteConfig.showIntroAnimation === false && showIntro) {
+      setShowIntro(false);
+    }
+  }, [siteConfig.showIntroAnimation, showIntro]);
 
   const activeProduct =
     route.view === 'product'
@@ -153,63 +236,78 @@ function AppShell() {
     isSiteLocked,
   ]);
 
-  const handleSelectProduct = useCallback((productId: string) => {
-    window.location.hash = `/product/${productId}`;
-    setRoute({ view: 'product', productId });
-    setShowIntro(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const handleNavigateTrack = useCallback((orderCode?: string) => {
-    const clean = orderCode?.trim().toUpperCase();
-    window.location.hash = clean ? `/track/${clean}` : '/track';
-    setRoute({ view: 'track', code: clean });
-    setShowIntro(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const handleNavigateAdmin = useCallback((tab: AdminTab = 'orders') => {
-    window.location.hash = tab === 'orders' ? '/admin' : `/admin/${tab}`;
-    setRoute({ view: 'admin', tab });
-    setShowIntro(false);
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  }, []);
-
-  const handleNavigateDev = useCallback((tab: DevTab = 'status') => {
-    window.location.hash = tab === 'status' ? '/dev' : `/dev/${tab}`;
-    setRoute({ view: 'dev', tab });
-    setShowIntro(false);
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  }, []);
-
-  const handleNavigateHome = useCallback((sectionId?: string) => {
-    if (
-      window.location.hash.startsWith('#/product/') ||
-      window.location.hash.startsWith('#/admin') ||
-      window.location.hash.startsWith('#/dev') ||
-      window.location.hash.startsWith('#/track')
-    ) {
-      window.history.pushState(null, '', window.location.pathname);
+  const pushPath = useCallback((nextPath: string) => {
+    if (typeof window === 'undefined') return;
+    if (window.location.pathname !== nextPath || window.location.hash) {
+      window.history.pushState(null, '', nextPath);
     }
-    setRoute({ view: 'home' });
+  }, []);
 
-    if (sectionId) {
-      window.setTimeout(() => {
-        const target = document.getElementById(sectionId);
-        if (target) {
-          target.scrollIntoView({ behavior: 'smooth' });
-        }
-      }, 60);
-    } else {
+  const handleSelectProduct = useCallback(
+    (productId: string) => {
+      pushPath(`/product/${productId}`);
+      setRoute({ view: 'product', productId });
+      setShowIntro(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  }, []);
+    },
+    [pushPath]
+  );
+
+  const handleNavigateTrack = useCallback(
+    (orderCode?: string) => {
+      const clean = orderCode?.trim().toUpperCase();
+      pushPath(clean ? `/track/${clean}` : '/track');
+      setRoute({ view: 'track', code: clean });
+      setShowIntro(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [pushPath]
+  );
+
+  const handleNavigateAdmin = useCallback(
+    (tab: AdminTab = 'orders') => {
+      pushPath(tab === 'orders' ? '/admin' : `/admin/${tab}`);
+      setRoute({ view: 'admin', tab });
+      setShowIntro(false);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    },
+    [pushPath]
+  );
+
+  const handleNavigateDev = useCallback(
+    (tab: DevTab = 'status') => {
+      pushPath(tab === 'status' ? '/dev' : `/dev/${tab}`);
+      setRoute({ view: 'dev', tab });
+      setShowIntro(false);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    },
+    [pushPath]
+  );
+
+  const handleNavigateHome = useCallback(
+    (sectionId?: string) => {
+      pushPath('/');
+      setRoute({ view: 'home' });
+
+      if (sectionId) {
+        window.setTimeout(() => {
+          const target = document.getElementById(sectionId);
+          if (target) {
+            target.scrollIntoView({ behavior: 'smooth' });
+          }
+        }, 60);
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [pushPath]
+  );
 
   const handleIntroFinish = useCallback(() => {
     setShowIntro(false);
   }, []);
 
-  // Hidden external developer panel — stays accessible even when site is closed
+  // Hidden external developer panel — ALWAYS independent from maintenance / 404 lock
   if (route.view === 'dev') {
     return (
       <DeveloperDashboard
@@ -221,13 +319,25 @@ function AppShell() {
     );
   }
 
+  // Developers can still inspect the client admin panel even when the public site is locked
+  if (route.view === 'admin' && isDeveloper) {
+    return (
+      <AdminDashboard
+        activeTab={route.tab}
+        initialSettingsView={route.settingsView}
+        onTabChange={handleNavigateAdmin}
+        onOpenTrack={() => handleNavigateTrack()}
+        onBackHome={() => handleNavigateHome()}
+      />
+    );
+  }
+
   // Maintenance / Closed-site / Subscription-expired gate for public visitors and client admin
   if (isSiteLocked) {
     return (
       <MaintenanceScreen
         config={siteConfig}
         isSubscriptionLocked={isExpiredLocked && !siteConfig.maintenanceMode}
-        onOpenDev={() => handleNavigateDev('status')}
       />
     );
   }
@@ -246,10 +356,18 @@ function AppShell() {
 
   const showAnnouncement =
     siteConfig.announcementEnabled && siteConfig.announcementText.trim().length > 0;
+  const announcementToneClass =
+    ANNOUNCEMENT_TONE_CLASSES[siteConfig.announcementTone] ||
+    ANNOUNCEMENT_TONE_CLASSES.orange;
+  const announcementLink = (siteConfig.announcementUrl || '').trim();
+  const isExternalAnnouncement =
+    announcementLink.startsWith('https://') || announcementLink.startsWith('http://');
 
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col">
-      {showIntro && <IntroMotion onFinish={handleIntroFinish} />}
+      {showIntro && siteConfig.showIntroAnimation !== false && (
+        <IntroMotion onFinish={handleIntroFinish} />
+      )}
       <ScrollProgress />
       <Header
         onNavigateHome={handleNavigateHome}
@@ -258,8 +376,43 @@ function AppShell() {
         isTrackPage={route.view === 'track'}
       />
       {showAnnouncement && (
-        <div className="relative z-40 mt-[76px] bg-[#FF6A13] text-white text-center px-4 py-2 text-xs sm:text-sm font-extrabold">
-          {siteConfig.announcementText}
+        <div
+          className={`relative z-40 mt-[76px] text-center px-4 py-2 text-xs sm:text-sm font-extrabold ${announcementToneClass}`}
+        >
+          {announcementLink ? (
+            isExternalAnnouncement ? (
+              <a
+                href={announcementLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-4 hover:opacity-90"
+              >
+                {siteConfig.announcementText}
+              </a>
+            ) : (
+              <a
+                href={announcementLink}
+                onClick={(e) => {
+                  e.preventDefault();
+                  const next = parsePath(announcementLink);
+                  if (next.view === 'track') {
+                    handleNavigateTrack(next.code);
+                  } else if (next.view === 'product') {
+                    handleSelectProduct(next.productId);
+                  } else if (next.view === 'admin') {
+                    handleNavigateAdmin(next.tab);
+                  } else {
+                    handleNavigateHome();
+                  }
+                }}
+                className="underline underline-offset-4 hover:opacity-90"
+              >
+                {siteConfig.announcementText}
+              </a>
+            )
+          ) : (
+            siteConfig.announcementText
+          )}
         </div>
       )}
       <main className="flex-1">
@@ -300,15 +453,17 @@ function AppShell() {
         ) : (
           <>
             <Hero heroReady={!showIntro} />
-            <MarqueeStrip />
+            {siteConfig.showMarqueeStrip !== false && <MarqueeStrip />}
             <Products onSelectProduct={handleSelectProduct} />
-            <WorkshopBanner />
-            <SafetyVests />
-            <SectionDivider />
-            <Stamps />
-            <SectionDivider />
-            <WhyUs />
-            <BrandShowcase />
+            {siteConfig.showWorkshopBanner !== false && <WorkshopBanner />}
+            {siteConfig.showSafetyVests !== false && <SafetyVests />}
+            {(siteConfig.showSafetyVests !== false || siteConfig.showStamps !== false) && (
+              <SectionDivider />
+            )}
+            {siteConfig.showStamps !== false && <Stamps />}
+            {siteConfig.showStamps !== false && <SectionDivider />}
+            {siteConfig.showWhyUs !== false && <WhyUs />}
+            {siteConfig.showBrandShowcase !== false && <BrandShowcase />}
             <SectionDivider />
             <Contact />
           </>
@@ -318,9 +473,8 @@ function AppShell() {
         onNavigateHome={handleNavigateHome}
         onNavigateTrack={() => handleNavigateTrack()}
         onNavigateAdmin={handleNavigateAdmin}
-        onOpenDev={() => handleNavigateDev('status')}
       />
-      <FloatingWhatsApp />
+      {siteConfig.showFloatingWhatsApp !== false && <FloatingWhatsApp />}
     </div>
   );
 }

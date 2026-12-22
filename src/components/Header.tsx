@@ -117,7 +117,7 @@ export function Header({
       >
         {/* Brand (right side in RTL) */}
         <a
-          href="#top"
+          href="/"
           onClick={(e) => handleNavClick(e, '#top')}
           className="md:justify-self-start inline-flex items-center gap-2.5 shrink-0 whitespace-nowrap group leading-none"
         >
@@ -181,7 +181,7 @@ export function Header({
         <div className="md:justify-self-end flex items-center gap-2 shrink-0">
           {siteConfig.featureOrderTracking !== false && (
             <a
-              href="#/track"
+              href="/track"
               onClick={(e) => {
                 if (onNavigateTrack) {
                   e.preventDefault();
@@ -273,7 +273,7 @@ export function Header({
             })}
             {siteConfig.featureOrderTracking !== false && (
               <a
-                href="#/track"
+                href="/track"
                 onClick={(e) => {
                   if (onNavigateTrack) {
                     e.preventDefault();

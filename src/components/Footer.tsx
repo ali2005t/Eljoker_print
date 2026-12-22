@@ -1,4 +1,3 @@
-import { useRef } from 'react';
 import { ArrowUp, ExternalLink, MapPin } from 'lucide-react';
 import { NAV_LINKS } from '../data/catalog';
 import { useStore } from '../context/StoreContext';
@@ -11,33 +10,15 @@ interface FooterProps {
   onNavigateHome?: (sectionId?: string) => void;
   onNavigateTrack?: () => void;
   onNavigateAdmin?: () => void;
-  onOpenDev?: () => void;
 }
 
 export function Footer({
   onNavigateHome,
   onNavigateTrack,
   onNavigateAdmin,
-  onOpenDev,
 }: FooterProps) {
   const { siteConfig } = useStore();
   const year = new Date().getFullYear();
-  const tapCountRef = useRef(0);
-  const tapTimerRef = useRef<number | null>(null);
-
-  const handleCopyrightTap = () => {
-    if (!onOpenDev) return;
-    tapCountRef.current += 1;
-    if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
-    if (tapCountRef.current >= 5) {
-      tapCountRef.current = 0;
-      onOpenDev();
-      return;
-    }
-    tapTimerRef.current = window.setTimeout(() => {
-      tapCountRef.current = 0;
-    }, 2500);
-  };
 
   const handleLinkClick = (
     e: React.MouseEvent<HTMLAnchorElement>,
@@ -185,7 +166,7 @@ export function Footer({
               {siteConfig.featureOrderTracking !== false && (
                 <li>
                   <a
-                    href="#/track"
+                    href="/track"
                     onClick={(e) => {
                       if (onNavigateTrack) {
                         e.preventDefault();
@@ -253,10 +234,7 @@ export function Footer({
         {/* Bottom Copyright Bar */}
         <div className="pt-6 border-t border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-white/50">
           <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3 text-center sm:text-right">
-            <p
-              onClick={handleCopyrightTap}
-              className="font-semibold select-none cursor-default"
-            >
+            <p className="font-semibold">
               © {year} <span className="text-white/80">{siteConfig.brandName}</span>. جميع الحقوق محفوظة.
             </p>
             <span className="hidden sm:inline text-white/20" aria-hidden="true">·</span>
@@ -270,7 +248,7 @@ export function Footer({
 
           <div className="flex flex-wrap items-center justify-center gap-4">
             <a
-              href="#/admin"
+              href="/admin"
               onClick={(e) => {
                 if (onNavigateAdmin) {
                   e.preventDefault();

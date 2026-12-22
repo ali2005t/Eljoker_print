@@ -11,6 +11,7 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Megaphone,
   Package,
   RefreshCw,
   Search,
@@ -31,6 +32,7 @@ import {
   fetchAllProductsAdmin,
   fetchAllShippingZonesAdmin,
   fetchBootstrapOwnerEnabled,
+  subscribeDevMessage,
   subscribeOrdersAdmin,
   syncMissingOrderTrackingAdmin,
 } from '../lib/storeService';
@@ -45,9 +47,11 @@ import {
   type BrowserNotifPermission,
 } from '../lib/orderNotifications';
 import {
+  DEFAULT_DEV_MESSAGE,
   buildDynamicWhatsAppUrl,
   getSubscriptionStatus,
   type AdminEmailRecord,
+  type DevMessageRecord,
   type FirestoreProductDoc,
   type OrderRecord,
   type OrderStatus,
@@ -55,6 +59,8 @@ import {
   type ShippingZoneRecord,
 } from '../types/store';
 import { BrandLogo } from './BrandLogo';
+import { DeveloperLoginScreen } from './DeveloperLoginScreen';
+import { DeveloperMessageModal } from './DeveloperMessageModal';
 import { AdminAdminsTab } from './admin/AdminAdminsTab';
 import { AdminOrdersTab } from './admin/AdminOrdersTab';
 import { AdminPaymentsTab } from './admin/AdminPaymentsTab';
@@ -132,8 +138,14 @@ export function AdminDashboard({
     authReady,
     user,
     isAdmin,
+    authLoading,
     authError,
+    authSuccess,
     signInAdmin,
+    signInAdminWithEmail,
+    sendPasswordReset,
+    resendVerificationEmail,
+    refreshAuthStatus,
     signOutAdmin,
     refreshCatalog,
     siteConfig,
@@ -185,6 +197,10 @@ export function AdminDashboard({
     productName: string;
   } | null>(null);
 
+  // Live developer-to-client popup message state
+  const [devMessage, setDevMessage] = useState<DevMessageRecord>(DEFAULT_DEV_MESSAGE);
+  const [showDevMessage, setShowDevMessage] = useState(false);
+
   const syncedOrderIdsRef = useRef<Set<string>>(new Set());
   const knownOrderIdsRef = useRef<Set<string> | null>(null);
   const soundEnabledRef = useRef(soundEnabled);
@@ -224,6 +240,39 @@ export function AdminDashboard({
     window.addEventListener('pointerdown', unlock, { once: true, passive: true });
     return () => window.removeEventListener('pointerdown', unlock);
   }, [isAdmin, user]);
+
+  // Subscribe live to private messages sent from the developer panel
+  useEffect(() => {
+    if (!authReady || !isAdmin || !user) return;
+    const unsub = subscribeDevMessage((msg) => {
+      setDevMessage(msg);
+      if (msg.enabled && msg.body.trim()) {
+        let dismissedId = '';
+        try {
+          dismissedId = window.localStorage.getItem('joker_dismissed_dev_msg') || '';
+        } catch {
+          dismissedId = '';
+        }
+        if (dismissedId !== msg.messageId) {
+          setShowDevMessage(true);
+        }
+      } else {
+        setShowDevMessage(false);
+      }
+    });
+    return unsub;
+  }, [authReady, isAdmin, user]);
+
+  const handleCloseDevMessage = useCallback(() => {
+    setShowDevMessage(false);
+    if (devMessage.messageId) {
+      try {
+        window.localStorage.setItem('joker_dismissed_dev_msg', devMessage.messageId);
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+  }, [devMessage.messageId]);
 
   // Close notification dropdown on outside click
   useEffect(() => {
@@ -499,93 +548,22 @@ export function AdminDashboard({
   // Login / Unauthorized Gate
   if (!user || !isAdmin) {
     return (
-      <div className="min-h-screen bg-[#0B0B0D] flex flex-col items-center justify-center px-4 py-12 relative overflow-hidden">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-1/4 left-1/2 -translate-x-1/2 w-[520px] h-[320px] rounded-full bg-[#FF6A13]/[0.08] blur-[120px]"
-        />
-
-        <div className="relative w-full max-w-md rounded-2xl bg-[#141417] border border-white/10 p-6 sm:p-9 space-y-6 text-center">
-          <div className="flex flex-col items-center gap-3">
-            <BrandLogo size={64} />
-            <div>
-              <h1 className="text-2xl font-extrabold text-white">
-                لوحة تحكم <span className="text-[#FF6A13]">الجوكر برنت</span>
-              </h1>
-              <p className="mt-1.5 text-sm text-white/60">
-                إدارة الطلبات والمنتجات والأسعار وطرق الدفع
-              </p>
-            </div>
-          </div>
-
-          {user && !isAdmin ? (
-            <div className="p-4 rounded-xl bg-rose-500/12 border border-rose-500/35 text-right space-y-2">
-              <div className="flex items-center gap-2 text-rose-300 font-bold text-sm">
-                <ShieldAlert className="w-4 h-4 shrink-0" />
-                <span>حساب غير مصرّح له</span>
-              </div>
-              <p className="text-xs text-white/75 leading-relaxed">
-                الحساب الحالي{' '}
-                <span dir="ltr" className="font-bold text-white">
-                  {user.email}
-                </span>{' '}
-                ليس له صلاحية الدخول للوحة التحكم. يرجى تسجيل الدخول بحساب
-                الإدارة المعتمد.
-              </p>
-            </div>
-          ) : (
-            <div className="p-4 rounded-xl bg-[#0B0B0D] border border-white/[0.08] text-xs text-white/65 leading-relaxed">
-              <Lock className="w-4 h-4 text-[#FF6A13] mx-auto mb-2" />
-              هذه الصفحة مخصّصة لصاحب المتجر فقط. سجّل الدخول بحساب الإدارة
-              المعتمد (أو أي إيميل جوجل أضفته من قسم المشرفين) للوصول الكامل
-              للطلبات والإعدادات.
-            </div>
-          )}
-
-          {authError && (
-            <p className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/35 text-xs font-semibold text-rose-200">
-              {authError}
-            </p>
-          )}
-
-          <div className="space-y-3">
-            <button
-              type="button"
-              onClick={signInAdmin}
-              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2.5 px-6 py-2.5 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] text-white font-bold text-sm sm:text-base transition-colors"
-            >
-              <span>تسجيل الدخول بحساب جوجل</span>
-            </button>
-
-            {user && (
-              <button
-                type="button"
-                onClick={signOutAdmin}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-white/85 font-bold text-sm transition-colors"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>تسجيل الخروج</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onBackHome}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl border border-white/10 hover:border-white/25 text-white/75 hover:text-white font-bold text-sm transition-colors"
-            >
-              <ArrowRight className="w-4 h-4 text-[#FF6A13]" />
-              <span>العودة للموقع</span>
-            </button>
-          </div>
-
-          <p dir="ltr" className="pt-2 border-t border-white/[0.07] text-[11px] font-semibold text-white/45 tracking-wide">
-            Powered by{' '}
-            <span className="text-[#FF8A3D] font-extrabold">
-              ASAS Software Solutions
-            </span>
-          </p>
-        </div>
-      </div>
+      <DeveloperLoginScreen
+        variant="admin"
+        user={user}
+        isDeveloper={isAdmin}
+        authLoading={authLoading}
+        authError={authError}
+        authSuccess={authSuccess}
+        brandName={siteConfig.brandName}
+        onEmailSubmit={signInAdminWithEmail}
+        onGoogleClick={signInAdmin}
+        onResetPassword={sendPasswordReset}
+        onResendVerification={resendVerificationEmail}
+        onRefreshVerification={refreshAuthStatus}
+        onSignOut={signOutAdmin}
+        onBackHome={onBackHome}
+      />
     );
   }
 
@@ -882,6 +860,19 @@ export function AdminDashboard({
                   </div>
                 )}
               </div>
+
+              {devMessage.enabled && devMessage.body.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setShowDevMessage(true)}
+                  title={devMessage.title || 'رسالة من المطور'}
+                  aria-label="عرض رسالة المطور"
+                  className="min-w-[40px] min-h-[40px] px-2.5 lg:px-3.5 rounded-xl bg-[#FF6A13]/15 border border-[#FF6A13]/45 hover:bg-[#FF6A13]/25 text-xs font-bold text-[#FF9A56] flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <Megaphone className="w-4 h-4 shrink-0" />
+                  <span className="hidden lg:inline">رسالة المطور</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1259,6 +1250,13 @@ export function AdminDashboard({
             <X className="w-4 h-4" />
           </button>
         </div>
+      )}
+
+      {showDevMessage && devMessage.enabled && devMessage.body.trim() && (
+        <DeveloperMessageModal
+          message={devMessage}
+          onClose={handleCloseDevMessage}
+        />
       )}
     </div>
   );

@@ -193,7 +193,9 @@ export function ProductPage({
     shippingEnabled && activeZone ? Math.max(0, Number(activeZone.fee) || 0) : 0;
   const totalWithShipping = subtotal > 0 ? subtotal + shippingFee : 0;
   const selectedGovName = shippingEnabled ? (activeZone?.name ?? 'القاهرة') : '';
-  const hasPrice = unitPrice > 0 || Boolean(product.priceLabel?.trim());
+  const hasPrice =
+    siteConfig.showPrices !== false &&
+    (unitPrice > 0 || Boolean(product.priceLabel?.trim()));
   const displayPrice =
     product.priceLabel?.trim() || (unitPrice > 0 ? formatEgp(unitPrice) : '');
 

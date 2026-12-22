@@ -383,6 +383,8 @@ service cloud.firestore {
           'ordersPausedMessage',
           'announcementEnabled',
           'announcementText',
+          'announcementTone',
+          'announcementUrl',
           'subscriptionExpiresAt',
           'subscriptionPlan',
           'subscriptionAutoLock',
@@ -394,6 +396,15 @@ service cloud.firestore {
           'featureAiReceiptCheck',
           'featureShipping',
           'featureProfits',
+          'showIntroAnimation',
+          'showFloatingWhatsApp',
+          'showPrices',
+          'showMarqueeStrip',
+          'showWorkshopBanner',
+          'showSafetyVests',
+          'showStamps',
+          'showWhyUs',
+          'showBrandShowcase',
           'updatedBy',
           'updatedAt'
         ]) &&
@@ -410,6 +421,13 @@ service cloud.firestore {
         isOptionalString(data.ordersPausedMessage, 300) &&
         data.announcementEnabled is bool &&
         isOptionalString(data.announcementText, 220) &&
+        (!('announcementTone' in data) || data.announcementTone in ['orange', 'emerald', 'rose', 'sky']) &&
+        (!('announcementUrl' in data) || (
+          isOptionalString(data.announcementUrl, 300) && (
+            data.announcementUrl == '' ||
+            data.announcementUrl.matches('^(/|https?://).*')
+          )
+        )) &&
         (!('subscriptionExpiresAt' in data) || isOptionalString(data.subscriptionExpiresAt, 20)) &&
         (!('subscriptionPlan' in data) || isOptionalString(data.subscriptionPlan, 80)) &&
         (!('subscriptionAutoLock' in data) || data.subscriptionAutoLock is bool) &&
@@ -421,6 +439,50 @@ service cloud.firestore {
         (!('featureAiReceiptCheck' in data) || data.featureAiReceiptCheck is bool) &&
         (!('featureShipping' in data) || data.featureShipping is bool) &&
         (!('featureProfits' in data) || data.featureProfits is bool) &&
+        (!('showIntroAnimation' in data) || data.showIntroAnimation is bool) &&
+        (!('showFloatingWhatsApp' in data) || data.showFloatingWhatsApp is bool) &&
+        (!('showPrices' in data) || data.showPrices is bool) &&
+        (!('showMarqueeStrip' in data) || data.showMarqueeStrip is bool) &&
+        (!('showWorkshopBanner' in data) || data.showWorkshopBanner is bool) &&
+        (!('showSafetyVests' in data) || data.showSafetyVests is bool) &&
+        (!('showStamps' in data) || data.showStamps is bool) &&
+        (!('showWhyUs' in data) || data.showWhyUs is bool) &&
+        (!('showBrandShowcase' in data) || data.showBrandShowcase is bool) &&
+        isNonEmptyString(data.updatedBy, 3, 160) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDevMessage(data) {
+      return data.keys().hasAll([
+          'enabled',
+          'title',
+          'body',
+          'tone',
+          'buttonLabel',
+          'buttonUrl',
+          'messageId',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'enabled',
+          'title',
+          'body',
+          'tone',
+          'buttonLabel',
+          'buttonUrl',
+          'messageId',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.enabled is bool &&
+        isNonEmptyString(data.title, 2, 80) &&
+        isOptionalString(data.body, 800) &&
+        data.tone in ['info', 'warning', 'urgent', 'success'] &&
+        isOptionalString(data.buttonLabel, 50) &&
+        isOptionalString(data.buttonUrl, 300) &&
+        (data.buttonUrl == '' || data.buttonUrl.matches('^(/|https?://).*')) &&
+        isNonEmptyString(data.messageId, 4, 64) &&
         isNonEmptyString(data.updatedBy, 3, 160) &&
         data.updatedAt is timestamp;
     }
@@ -502,7 +564,9 @@ service cloud.firestore {
 
     // ---- Dashboard Security Config & Public Site Control Config ----
     match /storeConfig/{configId} {
-      allow get: if (configId == 'security' && isAdmin()) || (configId == 'site');
+      allow get: if (configId == 'security' && isAdmin()) ||
+        (configId == 'devMessage' && isAdmin()) ||
+        (configId == 'site');
       allow list: if false;
       allow create, update: if (
         configId == 'security' && isAdmin() &&
@@ -515,8 +579,12 @@ service cloud.firestore {
         configId == 'site' && isDeveloper() &&
         isValidSiteConfig(incoming()) &&
         incoming().updatedAt == request.time
+      ) || (
+        configId == 'devMessage' && isDeveloper() &&
+        isValidDevMessage(incoming()) &&
+        incoming().updatedAt == request.time
       );
-      allow delete: if false;
+      allow delete: if configId == 'devMessage' && isDeveloper();
     }
 
     // ---- Public Shipping & Delivery Zones (Admin Write Only) ----

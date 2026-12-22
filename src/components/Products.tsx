@@ -12,7 +12,7 @@ interface ProductsProps {
 }
 
 export function Products({ onSelectProduct }: ProductsProps) {
-  const { products } = useStore();
+  const { products, siteConfig } = useStore();
 
   return (
     <section
@@ -38,7 +38,9 @@ export function Products({ onSelectProduct }: ProductsProps) {
             const quickWhatsAppUrl = buildWhatsAppUrl(
               `أريد الاستفسار عن: ${product.name}`
             );
-            const hasPrice = product.price > 0 || Boolean(product.priceLabel?.trim());
+            const hasPrice =
+              siteConfig.showPrices !== false &&
+              (product.price > 0 || Boolean(product.priceLabel?.trim()));
             const displayPrice =
               product.priceLabel?.trim() ||
               (product.price > 0 ? formatEgp(product.price) : '');
@@ -48,7 +50,7 @@ export function Products({ onSelectProduct }: ProductsProps) {
                 <div className="card-interactive group flex flex-col h-full rounded-2xl overflow-hidden bg-[#141417] border border-white/[0.08]">
                   {/* Clickable top visual + details area -> Product Page */}
                   <a
-                    href={`#/product/${product.id}`}
+                    href={`/product/${product.id}`}
                     onClick={(e) => {
                       e.preventDefault();
                       onSelectProduct(product.id);
@@ -90,7 +92,7 @@ export function Products({ onSelectProduct }: ProductsProps) {
                   {/* Bottom Action Row (non-nested links) */}
                   <div className="px-4 sm:px-5 pb-4 pt-3 border-t border-white/[0.06] flex items-center justify-between gap-2">
                     <a
-                      href={`#/product/${product.id}`}
+                      href={`/product/${product.id}`}
                       onClick={(e) => {
                         e.preventDefault();
                         onSelectProduct(product.id);

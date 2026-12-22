@@ -224,6 +224,8 @@ export interface SiteConfig {
   ordersPausedMessage: string;
   announcementEnabled: boolean;
   announcementText: string;
+  announcementTone: 'orange' | 'emerald' | 'rose' | 'sky';
+  announcementUrl: string;
   subscriptionExpiresAt: string;
   subscriptionPlan: string;
   subscriptionAutoLock: boolean;
@@ -235,9 +237,42 @@ export interface SiteConfig {
   featureAiReceiptCheck: boolean;
   featureShipping: boolean;
   featureProfits: boolean;
+  showIntroAnimation: boolean;
+  showFloatingWhatsApp: boolean;
+  showPrices: boolean;
+  showMarqueeStrip: boolean;
+  showWorkshopBanner: boolean;
+  showSafetyVests: boolean;
+  showStamps: boolean;
+  showWhyUs: boolean;
+  showBrandShowcase: boolean;
   updatedBy?: string;
   updatedAt?: unknown;
 }
+
+export type DevMessageTone = 'info' | 'warning' | 'urgent' | 'success';
+
+export interface DevMessageRecord {
+  enabled: boolean;
+  title: string;
+  body: string;
+  tone: DevMessageTone;
+  buttonLabel: string;
+  buttonUrl: string;
+  messageId: string;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export const DEFAULT_DEV_MESSAGE: DevMessageRecord = {
+  enabled: false,
+  title: 'رسالة من المطور',
+  body: '',
+  tone: 'info',
+  buttonLabel: '',
+  buttonUrl: '',
+  messageId: '',
+};
 
 export interface AuditLogRecord {
   id: string;
@@ -423,17 +458,28 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   ordersPausedMessage: 'تم إيقاف استقبال الطلبات الجديدة مؤقتًا لضغط العمل، يمكنك الاستفسار عبر واتساب.',
   announcementEnabled: false,
   announcementText: '',
+  announcementTone: 'orange',
+  announcementUrl: '',
   subscriptionExpiresAt: '',
   subscriptionPlan: 'الباقة الاحترافية',
-  subscriptionAutoLock: false,
+  subscriptionAutoLock: true,
   subscriptionWarnDays: 7,
-  supportWhatsApp: '01142288411',
+  supportWhatsApp: '01032630429',
   supportLabel: 'دعم فني — ASAS',
   featureDirectOrder: true,
   featureOrderTracking: true,
   featureAiReceiptCheck: true,
   featureShipping: true,
   featureProfits: true,
+  showIntroAnimation: true,
+  showFloatingWhatsApp: true,
+  showPrices: true,
+  showMarqueeStrip: true,
+  showWorkshopBanner: true,
+  showSafetyVests: true,
+  showStamps: true,
+  showWhyUs: true,
+  showBrandShowcase: true,
 };
 
 export function buildDynamicWhatsAppUrl(whatsappLocal: string, message: string): string {

@@ -8,6 +8,7 @@ import {
   DatabaseBackup,
   Download,
   ExternalLink,
+  Eye,
   Globe,
   Headphones,
   History,
@@ -15,11 +16,13 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Megaphone,
   PauseCircle,
   Power,
   RefreshCw,
   Save,
   Search,
+  Send,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -31,7 +34,10 @@ import {
   X,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { BOOTSTRAPPED_ADMIN_EMAIL } from '../lib/firebase';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  provisionEmailPasswordAccount,
+} from '../lib/firebase';
 import {
   addAdminEmail,
   addDevEmail,
@@ -47,11 +53,14 @@ import {
   removeAdminEmail,
   removeDevEmail,
   restoreBackupDeveloper,
+  saveDevMessageDeveloper,
   saveSiteConfigDeveloper,
   setBootstrapOwnerEnabled,
+  subscribeDevMessage,
   subscribeOrdersAdmin,
 } from '../lib/storeService';
 import {
+  DEFAULT_DEV_MESSAGE,
   EMAIL_KEY_PATTERN,
   ORDER_STATUS_META,
   PAYMENT_STATUS_META,
@@ -61,12 +70,17 @@ import {
   type AdminEmailRecord,
   type AuditLogRecord,
   type DevEmailRecord,
+  type DevMessageRecord,
+  type DevMessageTone,
   type OrderRecord,
   type OrderStatus,
   type SiteConfig,
   type StoreBackupPayload,
 } from '../types/store';
 import { BrandLogo } from './BrandLogo';
+import { DeveloperLoginScreen } from './DeveloperLoginScreen';
+import { DeveloperMessageModal } from './DeveloperMessageModal';
+import { MaintenanceScreen } from './MaintenanceScreen';
 
 export type DevTab = 'status' | 'site' | 'features' | 'stats' | 'logs' | 'access';
 
@@ -138,14 +152,27 @@ export function DeveloperDashboard({
     authReady,
     user,
     isDeveloper,
+    authLoading,
     authError,
+    authSuccess,
     signInDeveloper,
+    signInDeveloperWithEmail,
+    sendPasswordReset,
+    resendVerificationEmail,
+    refreshAuthStatus,
     signOutAdmin,
     siteConfig,
   } = useStore();
 
   const [draft, setDraft] = useState<SiteConfig>(siteConfig);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [show404Preview, setShow404Preview] = useState(false);
+
+  // Developer-to-client popup message state
+  const [liveDevMsg, setLiveDevMsg] = useState<DevMessageRecord>(DEFAULT_DEV_MESSAGE);
+  const [devMsgDraft, setDevMsgDraft] = useState<DevMessageRecord>(DEFAULT_DEV_MESSAGE);
+  const [savingDevMsg, setSavingDevMsg] = useState(false);
+  const [showDevMsgPreview, setShowDevMsgPreview] = useState(false);
 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [productCosts, setProductCosts] = useState<Record<string, number>>({});
@@ -162,8 +189,10 @@ export function DeveloperDashboard({
 
   const [newClientEmail, setNewClientEmail] = useState('');
   const [newClientLabel, setNewClientLabel] = useState('');
+  const [newClientPassword, setNewClientPassword] = useState('');
   const [newDevEmail, setNewDevEmail] = useState('');
   const [newDevLabel, setNewDevLabel] = useState('');
+  const [newDevPassword, setNewDevPassword] = useState('');
   const [busyEmail, setBusyEmail] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
 
@@ -190,6 +219,15 @@ export function DeveloperDashboard({
   useEffect(() => {
     setDraft(siteConfig);
   }, [siteConfig]);
+
+  useEffect(() => {
+    if (!authReady || !isDeveloper || !user) return;
+    const unsub = subscribeDevMessage((msg) => {
+      setLiveDevMsg(msg);
+      setDevMsgDraft((prev) => (prev.body || prev.messageId ? prev : msg));
+    });
+    return unsub;
+  }, [authReady, isDeveloper, user]);
 
   useEffect(() => {
     if (!toast) return;
@@ -383,8 +421,14 @@ export function DeveloperDashboard({
   ) => {
     setSavingConfig(true);
     try {
-      await saveSiteConfigDeveloper(nextConfig);
-      notify(successMsg);
+      const result = await saveSiteConfigDeveloper(nextConfig);
+      if (result.usedLegacyFallback) {
+        notify(
+          'تم حفظ الإعدادات الأساسية بنجاح (الرقم، الصيانة، الاشتراك، الميزات). لتشغيل تحكم الأقسام ولون الإعلان، انشر ملف firestore.rules المحدّث في Firebase Console.'
+        );
+      } else {
+        notify(successMsg);
+      }
     } catch (err) {
       notify(
         err instanceof Error ? err.message : 'تعذّر حفظ الإعدادات.',
@@ -398,17 +442,34 @@ export function DeveloperDashboard({
   const handleAddClientAdmin = async (e: FormEvent) => {
     e.preventDefault();
     const clean = newClientEmail.trim().toLowerCase();
+    const pwd = newClientPassword;
     if (!EMAIL_KEY_PATTERN.test(clean)) {
-      notify('أدخل إيميل جوجل صحيح.', true);
+      notify('أدخل بريد إلكتروني صحيح.', true);
+      return;
+    }
+    if (pwd && pwd.length < 6) {
+      notify('كلمة المرور يجب ألا تقل عن 6 أحرف.', true);
       return;
     }
     setBusyEmail(clean);
     try {
+      let authNote = '';
+      if (pwd) {
+        const res = await provisionEmailPasswordAccount(clean, pwd);
+        if (res === 'created_email_sent') {
+          authNote = ' وتم إنشاء حساب الدخول وإرسال رابط تفعيل لبريده الإلكتروني.';
+        } else if (res === 'created_email_failed') {
+          authNote = ' وتم إنشاء حساب الدخول (يمكنه طلب رابط التفعيل عند أول تسجيل دخول).';
+        } else {
+          authNote = ' (الحساب موجود بالفعل في Firebase Auth، يمكنه الدخول بكلمة مروره الحالية أو عبر نسيت كلمة المرور).';
+        }
+      }
       await addAdminEmail(clean, newClientLabel.trim() || 'مشرف متجر');
       setNewClientEmail('');
       setNewClientLabel('');
+      setNewClientPassword('');
       await loadMeta();
-      notify(`تمت إضافة "${clean}" كأدمن للعميل.`);
+      notify(`تمت إضافة "${clean}" كأدمن للعميل.${authNote}`);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'تعذّرت الإضافة.', true);
     } finally {
@@ -419,17 +480,34 @@ export function DeveloperDashboard({
   const handleAddDev = async (e: FormEvent) => {
     e.preventDefault();
     const clean = newDevEmail.trim().toLowerCase();
+    const pwd = newDevPassword;
     if (!EMAIL_KEY_PATTERN.test(clean)) {
-      notify('أدخل إيميل جوجل صحيح.', true);
+      notify('أدخل بريد إلكتروني صحيح.', true);
+      return;
+    }
+    if (pwd && pwd.length < 6) {
+      notify('كلمة المرور يجب ألا تقل عن 6 أحرف.', true);
       return;
     }
     setBusyEmail(clean);
     try {
+      let authNote = '';
+      if (pwd) {
+        const res = await provisionEmailPasswordAccount(clean, pwd);
+        if (res === 'created_email_sent') {
+          authNote = ' وتم إنشاء حساب الدخول وإرسال رابط تفعيل لبريده.';
+        } else if (res === 'created_email_failed') {
+          authNote = ' وتم إنشاء حساب الدخول بنجاح.';
+        } else {
+          authNote = ' (الحساب مسجّل مسبقًا في Firebase Auth).';
+        }
+      }
       await addDevEmail(clean, newDevLabel.trim() || 'مطور الموقع');
       setNewDevEmail('');
       setNewDevLabel('');
+      setNewDevPassword('');
       await loadMeta();
-      notify(`تمت إضافة "${clean}" لصلاحيات المطور.`);
+      notify(`تمت إضافة "${clean}" لصلاحيات المطور.${authNote}`);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'تعذّرت الإضافة.', true);
     } finally {
@@ -611,7 +689,7 @@ export function DeveloperDashboard({
   };
 
   const baseOrigin =
-    typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
+    typeof window !== 'undefined' ? window.location.origin : '';
 
   const formatTimestamp = (val: unknown): string => {
     if (!val || typeof val !== 'object') return 'غير مسجّل بعد';
@@ -644,85 +722,21 @@ export function DeveloperDashboard({
 
   if (!user || !isDeveloper) {
     return (
-      <div className="min-h-screen bg-[#070709] flex flex-col items-center justify-center px-4 py-12 relative overflow-hidden">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-1/4 left-1/2 -translate-x-1/2 w-[520px] h-[320px] rounded-full bg-[#FF6A13]/[0.07] blur-[120px]"
-        />
-        <div className="relative w-full max-w-md rounded-2xl bg-[#111114] border border-white/10 p-6 sm:p-9 space-y-6 text-center">
-          <div className="flex flex-col items-center gap-3">
-            <div className="w-14 h-14 rounded-2xl bg-[#0B0B0D] border border-[#FF6A13]/40 flex items-center justify-center">
-              <Terminal className="w-7 h-7 text-[#FF6A13]" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-extrabold text-white">
-                لوحة تحكم <span className="text-[#FF6A13]">المطور</span>
-              </h1>
-              <p className="mt-1.5 text-xs text-white/55">
-                وصول خاص ومستقل للتحكم في الموقع وحالة الصيانة والبيانات
-              </p>
-            </div>
-          </div>
-
-          {user && !isDeveloper ? (
-            <div className="p-4 rounded-xl bg-rose-500/12 border border-rose-500/35 text-right space-y-2">
-              <div className="flex items-center gap-2 text-rose-300 font-bold text-sm">
-                <ShieldAlert className="w-4 h-4 shrink-0" />
-                <span>غير مصرّح لك بالدخول</span>
-              </div>
-              <p className="text-xs text-white/75 leading-relaxed">
-                الحساب{' '}
-                <span dir="ltr" className="font-bold text-white">
-                  {user.email}
-                </span>{' '}
-                لا يملك صلاحية المطور.
-              </p>
-            </div>
-          ) : (
-            <div className="p-4 rounded-xl bg-[#0B0B0D] border border-white/[0.08] text-xs text-white/60 leading-relaxed">
-              <Lock className="w-4 h-4 text-[#FF6A13] mx-auto mb-2" />
-              هذه اللوحة مخفية ومستقلة تمامًا عن لوحة تحكم العميل. سجّل الدخول
-              بحساب المطور فقط للوصول لإعدادات الموقع ووضع الصيانة.
-            </div>
-          )}
-
-          {authError && (
-            <p className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/35 text-xs font-semibold text-rose-200">
-              {authError}
-            </p>
-          )}
-
-          <div className="space-y-3">
-            <button
-              type="button"
-              onClick={signInDeveloper}
-              className="w-full min-h-[48px] rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] text-white font-bold text-sm transition-colors"
-            >
-              تسجيل الدخول بحساب جوجل للمطور
-            </button>
-
-            {user && (
-              <button
-                type="button"
-                onClick={signOutAdmin}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white/[0.06] text-white/85 font-bold text-sm"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>تسجيل الخروج</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onBackHome}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 text-white/70 hover:text-white font-bold text-sm transition-colors"
-            >
-              <ArrowRight className="w-4 h-4 text-[#FF6A13]" />
-              <span>العودة للموقع</span>
-            </button>
-          </div>
-        </div>
-      </div>
+      <DeveloperLoginScreen
+        user={user}
+        isDeveloper={isDeveloper}
+        authLoading={authLoading}
+        authError={authError}
+        authSuccess={authSuccess}
+        brandName={siteConfig.brandName}
+        onEmailSubmit={signInDeveloperWithEmail}
+        onGoogleClick={signInDeveloper}
+        onResetPassword={sendPasswordReset}
+        onResendVerification={resendVerificationEmail}
+        onRefreshVerification={refreshAuthStatus}
+        onSignOut={signOutAdmin}
+        onBackHome={onBackHome}
+      />
     );
   }
 
@@ -850,24 +864,73 @@ export function DeveloperDashboard({
 
         <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-24 lg:pb-12 space-y-6">
           {/* STATUS / MAINTENANCE TAB */}
-          {activeTab === 'status' && (
+          {activeTab === 'status' && (() => {
+            const liveSub = getSubscriptionStatus(siteConfig);
+            const liveExpiredLocked =
+              liveSub.isExpired && siteConfig.subscriptionAutoLock;
+            const liveExpiredUnlocked =
+              liveSub.isExpired && !siteConfig.subscriptionAutoLock;
+            return (
             <div className="space-y-5">
+              {liveExpiredUnlocked && (
+                <div className="rounded-2xl bg-rose-950/50 border border-rose-500/60 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="text-sm font-extrabold text-rose-200">
+                      الاشتراك منتهي ({liveSub.formattedDate}) لكن القفل التلقائي غير مفعّل!
+                    </p>
+                    <p className="text-xs text-rose-200/80">
+                      عشان كده الموقع لسه شغال للزوار. اضغط الزر ده لتفعيل القفل التلقائي وإظهار شاشة 404 فورًا.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingConfig}
+                    onClick={() => {
+                      const next = { ...draft, subscriptionAutoLock: true };
+                      setDraft(next);
+                      handleSaveConfig(
+                        next,
+                        'تم تفعيل القفل التلقائي وإظهار شاشة 404 للموقع.'
+                      );
+                    }}
+                    className="min-h-[44px] px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    اقفل الموقع وأظهر شاشة 404 الآن
+                  </button>
+                </div>
+              )}
+
               {/* Live Site Status Overview Strip */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div
                   className={`rounded-2xl border p-4 ${
-                    siteConfig.maintenanceMode
+                    siteConfig.maintenanceMode || liveExpiredLocked
                       ? 'bg-rose-950/35 border-rose-500/45'
                       : 'bg-emerald-950/25 border-emerald-500/30'
                   }`}
                 >
-                  <p className="text-[11px] font-semibold text-white/55">حالة المتجر</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold text-white/55">حالة المتجر</p>
+                    <button
+                      type="button"
+                      onClick={() => setShow404Preview(true)}
+                      className="text-[10px] font-bold text-[#FF8A3D] hover:text-[#FF6A13] underline underline-offset-2"
+                    >
+                      معاينة شاشة 404
+                    </button>
+                  </div>
                   <p
                     className={`mt-1 text-sm font-extrabold ${
-                      siteConfig.maintenanceMode ? 'text-rose-300' : 'text-emerald-300'
+                      siteConfig.maintenanceMode || liveExpiredLocked
+                        ? 'text-rose-300'
+                        : 'text-emerald-300'
                     }`}
                   >
-                    {siteConfig.maintenanceMode ? 'مغلق (وضع الصيانة)' : 'يعمل ومتاح للجميع'}
+                    {siteConfig.maintenanceMode
+                      ? 'مغلق (وضع الصيانة)'
+                      : liveExpiredLocked
+                        ? 'مغلق (انتهى الاشتراك — 404)'
+                        : 'يعمل ومتاح للجميع'}
                   </p>
                 </div>
 
@@ -901,6 +964,86 @@ export function DeveloperDashboard({
                 </div>
               </div>
 
+              {/* Quick 1-Click Live Controls */}
+              <div className="rounded-2xl bg-[#111114] border border-white/10 p-4 sm:p-5 space-y-3">
+                <p className="text-xs font-extrabold text-white/65">
+                  تحكم سريع فوري (يُحفظ مباشرة في الموقع)
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                  {[
+                    {
+                      label: 'الصيانة',
+                      active: draft.maintenanceMode,
+                      onLabel: 'مفعّلة',
+                      offLabel: 'مغلقة',
+                      activeCls: 'bg-rose-500/20 border-rose-500/50 text-rose-200',
+                      toggle: () => ({ ...draft, maintenanceMode: !draft.maintenanceMode }),
+                    },
+                    {
+                      label: 'الطلبات',
+                      active: !draft.ordersPaused,
+                      onLabel: 'مفتوحة',
+                      offLabel: 'متوقفة',
+                      activeCls: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200',
+                      toggle: () => ({ ...draft, ordersPaused: !draft.ordersPaused }),
+                    },
+                    {
+                      label: 'الإعلان العلوي',
+                      active: draft.announcementEnabled,
+                      onLabel: 'ظاهر',
+                      offLabel: 'مخفي',
+                      activeCls: 'bg-[#FF6A13]/20 border-[#FF6A13]/50 text-[#FF9B59]',
+                      toggle: () => ({ ...draft, announcementEnabled: !draft.announcementEnabled }),
+                    },
+                    {
+                      label: 'الأنيميشن',
+                      active: draft.showIntroAnimation !== false,
+                      onLabel: 'شغّال',
+                      offLabel: 'متوقف',
+                      activeCls: 'bg-sky-500/15 border-sky-500/40 text-sky-200',
+                      toggle: () => ({ ...draft, showIntroAnimation: !(draft.showIntroAnimation !== false) }),
+                    },
+                    {
+                      label: 'واتساب عائم',
+                      active: draft.showFloatingWhatsApp !== false,
+                      onLabel: 'ظاهر',
+                      offLabel: 'مخفي',
+                      activeCls: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200',
+                      toggle: () => ({ ...draft, showFloatingWhatsApp: !(draft.showFloatingWhatsApp !== false) }),
+                    },
+                    {
+                      label: 'عرض الأسعار',
+                      active: draft.showPrices !== false,
+                      onLabel: 'ظاهرة',
+                      offLabel: 'مخفية',
+                      activeCls: 'bg-[#FF6A13]/20 border-[#FF6A13]/50 text-[#FF9B59]',
+                      toggle: () => ({ ...draft, showPrices: !(draft.showPrices !== false) }),
+                    },
+                  ].map((ctrl) => (
+                    <button
+                      key={ctrl.label}
+                      type="button"
+                      disabled={savingConfig}
+                      onClick={() => {
+                        const next = ctrl.toggle();
+                        setDraft(next);
+                        handleSaveConfig(next, `تم تحديث «${ctrl.label}» فورًا.`);
+                      }}
+                      className={`p-3 rounded-xl border text-right transition-colors disabled:opacity-60 ${
+                        ctrl.active
+                          ? ctrl.activeCls
+                          : 'bg-[#0B0B0D] border-white/10 text-white/60 hover:border-white/25'
+                      }`}
+                    >
+                      <p className="text-[11px] font-bold opacity-85 truncate">{ctrl.label}</p>
+                      <p className="mt-1 text-xs font-extrabold">
+                        {ctrl.active ? ctrl.onLabel : ctrl.offLabel}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Maintenance Switch Card */}
               <div
                 className={`rounded-2xl border p-5 sm:p-6 space-y-5 ${
@@ -927,7 +1070,7 @@ export function DeveloperDashboard({
                     </div>
                     <p className="text-xs text-white/60 leading-relaxed">
                       عند تفعيل وضع الصيانة، تظهر لكل الزوار شاشة صيانة أنيقة
-                      وتظل لوحة المطور (#/dev) شغالة لك وحدك.
+                      وتظل لوحة المطور (/dev) شغالة لك وحدك.
                     </p>
                   </div>
 
@@ -1081,6 +1224,71 @@ export function DeveloperDashboard({
                   placeholder="مثال: خصم 10% على طلبات الكميات خلال هذا الأسبوع!"
                   className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none"
                 />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-white/60 mb-1.5">
+                      لون الشريط
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {(
+                        [
+                          { key: 'orange', label: 'برتقالي', cls: 'bg-[#FF6A13]' },
+                          { key: 'emerald', label: 'أخضر', cls: 'bg-emerald-600' },
+                          { key: 'rose', label: 'أحمر', cls: 'bg-rose-600' },
+                          { key: 'sky', label: 'أزرق', cls: 'bg-sky-600' },
+                        ] as const
+                      ).map((tone) => (
+                        <button
+                          key={tone.key}
+                          type="button"
+                          onClick={() => setDraft({ ...draft, announcementTone: tone.key })}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+                            (draft.announcementTone || 'orange') === tone.key
+                              ? 'border-white text-white bg-white/10'
+                              : 'border-white/12 text-white/65 bg-[#0B0B0D]'
+                          }`}
+                        >
+                          <span className={`w-2.5 h-2.5 rounded-full ${tone.cls}`} />
+                          <span>{tone.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-white/60 mb-1.5">
+                      رابط عند الضغط (اختياري)
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      maxLength={300}
+                      value={draft.announcementUrl || ''}
+                      onChange={(e) =>
+                        setDraft({ ...draft, announcementUrl: e.target.value })
+                      }
+                      placeholder="/track أو https://..."
+                      className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2 text-xs text-white outline-none text-left"
+                    />
+                  </div>
+                </div>
+                {draft.announcementText.trim() && (
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-bold text-white/45">معاينة الشريط:</p>
+                    <div
+                      className={`rounded-lg px-3 py-2 text-center text-xs font-extrabold ${
+                        draft.announcementTone === 'emerald'
+                          ? 'bg-emerald-600 text-white'
+                          : draft.announcementTone === 'rose'
+                            ? 'bg-rose-600 text-white'
+                            : draft.announcementTone === 'sky'
+                              ? 'bg-sky-600 text-white'
+                              : 'bg-[#FF6A13] text-white'
+                      }`}
+                    >
+                      {draft.announcementText}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end">
@@ -1098,8 +1306,261 @@ export function DeveloperDashboard({
                   <span>حفظ جميع إعدادات الحالة</span>
                 </button>
               </div>
+
+              {/* Developer-to-Client Direct Popup Message */}
+              <div className="rounded-2xl bg-[#111114] border border-[#FF6A13]/30 p-5 sm:p-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-[#FF6A13]/15 border border-[#FF6A13]/35 flex items-center justify-center shrink-0">
+                      <Megaphone className="w-4 h-4 text-[#FF8A3D]" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-extrabold text-white">
+                        رسالة مباشرة للعميل (تظهر في نص شاشته)
+                      </h2>
+                      <p className="text-xs text-white/55">
+                        اكتب أي رسالة وابعثها فورًا — هتطلع نافذة منبثقة وسط لوحة تحكم العميل (/admin) بعنوان «رسالة من المطور».
+                      </p>
+                    </div>
+                  </div>
+                  <p
+                    className={`text-xs font-bold shrink-0 ${
+                      liveDevMsg.enabled && liveDevMsg.body.trim()
+                        ? 'text-emerald-300'
+                        : 'text-white/40'
+                    }`}
+                  >
+                    {liveDevMsg.enabled && liveDevMsg.body.trim()
+                      ? 'الحالة: معروضة عند العميل'
+                      : 'الحالة: غير معروضة'}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-white/75">
+                      عنوان الرسالة
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={devMsgDraft.title}
+                      onChange={(e) =>
+                        setDevMsgDraft((prev) => ({
+                          ...prev,
+                          title: e.target.value,
+                        }))
+                      }
+                      placeholder="رسالة من المطور"
+                      className="w-full min-h-[44px] rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 text-sm text-white outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-white/75">
+                      نوع / لون الرسالة
+                    </label>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { key: 'info', label: 'عادي' },
+                          { key: 'success', label: 'تهنئة' },
+                          { key: 'warning', label: 'تنبيه' },
+                          { key: 'urgent', label: 'عاجل' },
+                        ] as Array<{ key: DevMessageTone; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() =>
+                            setDevMsgDraft((prev) => ({
+                              ...prev,
+                              tone: opt.key,
+                            }))
+                          }
+                          className={`min-h-[44px] rounded-xl text-xs font-bold border transition-colors ${
+                            devMsgDraft.tone === opt.key
+                              ? opt.key === 'success'
+                                ? 'bg-emerald-600 border-emerald-400 text-white'
+                                : opt.key === 'warning'
+                                  ? 'bg-amber-600 border-amber-400 text-white'
+                                  : opt.key === 'urgent'
+                                    ? 'bg-rose-600 border-rose-400 text-white'
+                                    : 'bg-[#FF6A13] border-[#FF8A3D] text-white'
+                              : 'bg-[#0B0B0D] border-white/12 text-white/65 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-white/75">
+                    نص الرسالة
+                  </label>
+                  <textarea
+                    rows={3}
+                    maxLength={800}
+                    value={devMsgDraft.body}
+                    onChange={(e) =>
+                      setDevMsgDraft((prev) => ({
+                        ...prev,
+                        body: e.target.value,
+                      }))
+                    }
+                    placeholder="اكتب رسالتك هنا يا بشمهندس... مثلًا: تم إضافة ميزة جديدة لمتجرك، أو برجاء التواصل لتجديد الاشتراك."
+                    className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white leading-relaxed outline-none resize-y"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-white/75">
+                      نص زر اختياري (مثال: تواصل واتساب)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={50}
+                      value={devMsgDraft.buttonLabel}
+                      onChange={(e) =>
+                        setDevMsgDraft((prev) => ({
+                          ...prev,
+                          buttonLabel: e.target.value,
+                        }))
+                      }
+                      placeholder="اختياري — اتركه فارغًا لزر الإغلاق فقط"
+                      className="w-full min-h-[42px] rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 text-xs text-white outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-bold text-white/75">
+                        رابط الزر (اختياري)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDevMsgDraft((prev) => ({
+                            ...prev,
+                            buttonLabel: prev.buttonLabel || 'تواصل مع المطور (ASAS)',
+                            buttonUrl: buildDynamicWhatsAppUrl(
+                              draft.supportWhatsApp || '01032630429',
+                              'السلام عليكم يا بشمهندس، بخصوص رسالتك في لوحة التحكم.'
+                            ),
+                          }))
+                        }
+                        className="text-[11px] font-bold text-[#FF8A3D] hover:text-[#FF6A13]"
+                      >
+                        تعبئة واتساب الدعم
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      maxLength={300}
+                      value={devMsgDraft.buttonUrl}
+                      onChange={(e) =>
+                        setDevMsgDraft((prev) => ({
+                          ...prev,
+                          buttonUrl: e.target.value,
+                        }))
+                      }
+                      placeholder="https://wa.me/... أو /admin/orders"
+                      className="w-full min-h-[42px] rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 text-xs text-white outline-none text-left"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={!devMsgDraft.body.trim()}
+                    onClick={() => setShowDevMsgPreview(true)}
+                    className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white/90 text-xs font-bold transition-colors disabled:opacity-45"
+                  >
+                    <Eye className="w-4 h-4" />
+                    <span>معاينة الرسالة</span>
+                  </button>
+
+                  {liveDevMsg.enabled && (
+                    <button
+                      type="button"
+                      disabled={savingDevMsg}
+                      onClick={async () => {
+                        setSavingDevMsg(true);
+                        try {
+                          const saved = await saveDevMessageDeveloper(
+                            {
+                              enabled: false,
+                              title: devMsgDraft.title.trim() || 'رسالة من المطور',
+                              body: devMsgDraft.body.trim(),
+                              tone: devMsgDraft.tone,
+                              buttonLabel: devMsgDraft.buttonLabel.trim(),
+                              buttonUrl: devMsgDraft.buttonUrl.trim(),
+                            },
+                            liveDevMsg.messageId
+                          );
+                          setLiveDevMsg(saved);
+                          setDevMsgDraft(saved);
+                          notify('تم إيقاف وإخفاء الرسالة عن العميل.');
+                        } catch (err) {
+                          notify(
+                            err instanceof Error ? err.message : 'تعذّر إخفاء الرسالة.',
+                            true
+                          );
+                        } finally {
+                          setSavingDevMsg(false);
+                        }
+                      }}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 text-xs font-bold transition-colors disabled:opacity-50"
+                    >
+                      <X className="w-4 h-4" />
+                      <span>إيقاف وإخفاء عن العميل</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={savingDevMsg || !devMsgDraft.body.trim()}
+                    onClick={async () => {
+                      setSavingDevMsg(true);
+                      try {
+                        const saved = await saveDevMessageDeveloper({
+                          enabled: true,
+                          title: devMsgDraft.title.trim() || 'رسالة من المطور',
+                          body: devMsgDraft.body.trim(),
+                          tone: devMsgDraft.tone,
+                          buttonLabel: devMsgDraft.buttonLabel.trim(),
+                          buttonUrl: devMsgDraft.buttonUrl.trim(),
+                        });
+                        setLiveDevMsg(saved);
+                        setDevMsgDraft(saved);
+                        notify('تم إرسال الرسالة! هتظهر فورًا وسط شاشة العميل.');
+                      } catch (err) {
+                        notify(
+                          err instanceof Error ? err.message : 'تعذّر إرسال الرسالة.',
+                          true
+                        );
+                      } finally {
+                        setSavingDevMsg(false);
+                      }
+                    }}
+                    className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] text-white text-xs sm:text-sm font-bold transition-colors disabled:opacity-50"
+                  >
+                    {savingDevMsg ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                    <span>إرسال وعرض عند العميل الآن</span>
+                  </button>
+                </div>
+              </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* SITE DATA / CONTACT TAB */}
           {activeTab === 'site' && (
@@ -1251,7 +1712,7 @@ export function DeveloperDashboard({
               },
               {
                 key: 'featureOrderTracking',
-                title: 'صفحة تتبع الطلبات (#/track)',
+                title: 'صفحة تتبع الطلبات (/track)',
                 desc: 'إظهار أو إخفاء رابط وصفحة تتبع حالة الطلب في الهيدر والفوتر ولوحة العميل.',
               },
               {
@@ -1410,7 +1871,7 @@ export function DeveloperDashboard({
                         قفل المتجر ولوحة العميل تلقائيًا بعد انتهاء الاشتراك
                       </p>
                       <p className="text-xs text-white/55 mt-0.5">
-                        لوحة المطور (#/dev) تظل مفتوحة لك دائمًا حتى بعد انتهاء المدة.
+                        لوحة المطور (/dev) تظل مفتوحة لك دائمًا حتى بعد انتهاء المدة.
                       </p>
                     </div>
                   </label>
@@ -1458,7 +1919,7 @@ export function DeveloperDashboard({
                           onChange={(e) =>
                             setDraft({ ...draft, supportWhatsApp: e.target.value })
                           }
-                          placeholder="01142288411"
+                          placeholder="01032630429"
                           className="flex-1 rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none text-left tabular-nums"
                         />
                         {supportPreviewUrl && (
@@ -1472,6 +1933,17 @@ export function DeveloperDashboard({
                           </a>
                         )}
                       </div>
+                      {draft.supportWhatsApp?.trim() !== '01032630429' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft({ ...draft, supportWhatsApp: '01032630429' })
+                          }
+                          className="mt-2 text-[11px] font-bold text-[#FF8A3D] hover:text-[#FF6A13] transition-colors"
+                        >
+                          تعيين رقم ASAS الافتراضي (01032630429)
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1522,6 +1994,63 @@ export function DeveloperDashboard({
                             />
                           </button>
                         </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Storefront Sections & Display Control */}
+                <div className="rounded-2xl bg-[#111114] border border-white/10 p-5 sm:p-6 space-y-4">
+                  <div className="flex items-start gap-2.5">
+                    <Globe className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
+                    <div>
+                      <h2 className="text-base font-extrabold text-white">
+                        التحكم في أقسام ومظهر المتجر الرئيسي
+                      </h2>
+                      <p className="text-xs text-white/55 mt-0.5">
+                        أظهر أو أخفِ أي قسم أو عنصر من الصفحة الرئيسية مباشرة بدون لمس الكود.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {(
+                      [
+                        { key: 'showIntroAnimation', label: 'الأنيميشن الافتتاحي' },
+                        { key: 'showFloatingWhatsApp', label: 'زر واتساب العائم' },
+                        { key: 'showPrices', label: 'إظهار أسعار المنتجات' },
+                        { key: 'showMarqueeStrip', label: 'شريط الكلمات المتحرك' },
+                        { key: 'showWorkshopBanner', label: 'بانر الورشة والمطبعة' },
+                        { key: 'showSafetyVests', label: 'قسم فيستات الأمن الصناعي' },
+                        { key: 'showStamps', label: 'قسم الأختام' },
+                        { key: 'showWhyUs', label: 'قسم لماذا الجوكر برنت' },
+                        { key: 'showBrandShowcase', label: 'قسم عرض الهوية' },
+                      ] as const
+                    ).map((sec) => {
+                      const on = draft[sec.key] !== false;
+                      return (
+                        <button
+                          key={sec.key}
+                          type="button"
+                          role="switch"
+                          aria-checked={on}
+                          onClick={() => setDraft({ ...draft, [sec.key]: !on })}
+                          className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-right transition-colors ${
+                            on
+                              ? 'bg-[#FF6A13]/12 border-[#FF6A13]/40 text-white'
+                              : 'bg-[#0B0B0D] border-white/10 text-white/50'
+                          }`}
+                        >
+                          <span className="text-xs font-bold truncate">{sec.label}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${
+                              on
+                                ? 'bg-[#FF6A13] text-white'
+                                : 'bg-white/10 text-white/55'
+                            }`}
+                          >
+                            {on ? 'ظاهر' : 'مخفي'}
+                          </span>
+                        </button>
                       );
                     })}
                   </div>
@@ -2081,7 +2610,7 @@ export function DeveloperDashboard({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base font-extrabold text-white">
-                      مشرفو لوحة تحكم العميل (#/admin)
+                      مشرفو لوحة تحكم العميل (/admin)
                     </h2>
                     <p className="text-xs text-white/55 mt-0.5">
                       تقدر تضيف أو تحذف أي أدمن للعميل أو تعيد تفعيل الحساب المبدئي
@@ -2107,32 +2636,47 @@ export function DeveloperDashboard({
 
                 <form
                   onSubmit={handleAddClientAdmin}
-                  className="grid grid-cols-1 sm:grid-cols-12 gap-2.5"
+                  className="space-y-2.5"
                 >
-                  <input
-                    type="email"
-                    dir="ltr"
-                    required
-                    value={newClientEmail}
-                    onChange={(e) => setNewClientEmail(e.target.value)}
-                    placeholder="client-admin@gmail.com"
-                    className="sm:col-span-5 rounded-xl bg-[#0B0B0D] border border-white/15 px-3.5 py-2.5 text-sm text-white text-left outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={newClientLabel}
-                    onChange={(e) => setNewClientLabel(e.target.value)}
-                    placeholder="الاسم / الصفة"
-                    className="sm:col-span-4 rounded-xl bg-[#0B0B0D] border border-white/15 px-3.5 py-2.5 text-sm text-white outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={Boolean(busyEmail)}
-                    className="sm:col-span-3 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] text-white text-xs font-bold"
-                  >
-                    <UserPlus className="w-4 h-4" />
-                    <span>إضافة أدمن للعميل</span>
-                  </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <input
+                      type="email"
+                      dir="ltr"
+                      required
+                      value={newClientEmail}
+                      onChange={(e) => setNewClientEmail(e.target.value)}
+                      placeholder="client-admin@gmail.com"
+                      className="sm:col-span-4 rounded-xl bg-[#0B0B0D] border border-white/15 px-3.5 py-2.5 text-sm text-white text-left outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={newClientLabel}
+                      onChange={(e) => setNewClientLabel(e.target.value)}
+                      placeholder="الاسم / الصفة"
+                      className="sm:col-span-3 rounded-xl bg-[#0B0B0D] border border-white/15 px-3.5 py-2.5 text-sm text-white outline-none"
+                    />
+                    <input
+                      type="password"
+                      dir="ltr"
+                      minLength={6}
+                      value={newClientPassword}
+                      onChange={(e) => setNewClientPassword(e.target.value)}
+                      placeholder="كلمة مرور (اختياري)"
+                      autoComplete="new-password"
+                      className="sm:col-span-3 rounded-xl bg-[#0B0B0D] border border-white/15 px-3.5 py-2.5 text-sm text-white text-left outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={Boolean(busyEmail)}
+                      className="sm:col-span-2 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] disabled:opacity-60 text-white text-xs font-bold"
+                    >
+                      <UserPlus className="w-4 h-4" />
+                      <span>إضافة</span>
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-white/45 leading-relaxed">
+                    لو كتبت كلمة مرور (6 أحرف فأكثر)، هيتعمل حساب دخول جديد في Firebase Auth ويتبعتله رابط تأكيد على الإيميل تلقائيًا من غير ما يسجّل خروجك.
+                  </p>
                 </form>
 
                 <div className="space-y-2">
@@ -2152,18 +2696,31 @@ export function DeveloperDashboard({
                           {a.email}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await removeAdminEmail(a.email);
-                          await loadMeta();
-                          notify(`تمت إزالة "${a.email}".`);
-                        }}
-                        aria-label={`حذف ${a.email}`}
-                        className="w-9 h-9 rounded-lg hover:bg-rose-500/15 text-rose-300/80 flex items-center justify-center shrink-0"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await sendPasswordReset(a.email);
+                            if (ok) notify(`تم إرسال رابط تعيين كلمة المرور إلى "${a.email}".`);
+                          }}
+                          title="إرسال رابط تغيير/تعيين كلمة المرور"
+                          className="px-2.5 h-9 rounded-lg bg-white/[0.06] hover:bg-[#FF6A13]/20 text-[11px] font-bold text-white/80 hover:text-[#FF8A3D] transition-colors whitespace-nowrap"
+                        >
+                          إعادة تعيين الباسورد
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await removeAdminEmail(a.email);
+                            await loadMeta();
+                            notify(`تمت إزالة "${a.email}".`);
+                          }}
+                          aria-label={`حذف ${a.email}`}
+                          className="w-9 h-9 rounded-lg hover:bg-rose-500/15 text-rose-300/80 flex items-center justify-center shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                   {clientAdmins.length === 0 && (
@@ -2178,7 +2735,7 @@ export function DeveloperDashboard({
               <div className="rounded-2xl bg-[#111114] border border-[#FF6A13]/30 p-5 sm:p-6 space-y-4">
                 <div>
                   <h2 className="text-base font-extrabold text-white">
-                    إيميلات المطورين المصرّح لها (#/dev)
+                    إيميلات المطورين المصرّح لها (/dev)
                   </h2>
                   <p className="text-xs text-white/55 mt-0.5">
                     الحساب الرئيسي الثابت:{' '}
@@ -2191,32 +2748,44 @@ export function DeveloperDashboard({
 
                 <form
                   onSubmit={handleAddDev}
-                  className="grid grid-cols-1 sm:grid-cols-12 gap-2.5"
+                  className="space-y-2.5"
                 >
-                  <input
-                    type="email"
-                    dir="ltr"
-                    required
-                    value={newDevEmail}
-                    onChange={(e) => setNewDevEmail(e.target.value)}
-                    placeholder="dev@gmail.com"
-                    className="sm:col-span-5 rounded-xl bg-[#0B0B0D] border border-white/15 px-3.5 py-2.5 text-sm text-white text-left outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={newDevLabel}
-                    onChange={(e) => setNewDevLabel(e.target.value)}
-                    placeholder="مثال: مطور احتياطي"
-                    className="sm:col-span-4 rounded-xl bg-[#0B0B0D] border border-white/15 px-3.5 py-2.5 text-sm text-white outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={Boolean(busyEmail)}
-                    className="sm:col-span-3 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] text-white text-xs font-bold"
-                  >
-                    <UserPlus className="w-4 h-4" />
-                    <span>إضافة مطور</span>
-                  </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <input
+                      type="email"
+                      dir="ltr"
+                      required
+                      value={newDevEmail}
+                      onChange={(e) => setNewDevEmail(e.target.value)}
+                      placeholder="dev@gmail.com"
+                      className="sm:col-span-4 rounded-xl bg-[#0B0B0D] border border-white/15 px-3.5 py-2.5 text-sm text-white text-left outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={newDevLabel}
+                      onChange={(e) => setNewDevLabel(e.target.value)}
+                      placeholder="مثال: مطور احتياطي"
+                      className="sm:col-span-3 rounded-xl bg-[#0B0B0D] border border-white/15 px-3.5 py-2.5 text-sm text-white outline-none"
+                    />
+                    <input
+                      type="password"
+                      dir="ltr"
+                      minLength={6}
+                      value={newDevPassword}
+                      onChange={(e) => setNewDevPassword(e.target.value)}
+                      placeholder="كلمة مرور (اختياري)"
+                      autoComplete="new-password"
+                      className="sm:col-span-3 rounded-xl bg-[#0B0B0D] border border-white/15 px-3.5 py-2.5 text-sm text-white text-left outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={Boolean(busyEmail)}
+                      className="sm:col-span-2 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] disabled:opacity-60 text-white text-xs font-bold"
+                    >
+                      <UserPlus className="w-4 h-4" />
+                      <span>إضافة مطور</span>
+                    </button>
+                  </div>
                 </form>
 
                 <div className="space-y-2">
@@ -2268,10 +2837,12 @@ export function DeveloperDashboard({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {[
-                    { key: 'home', label: 'المتجر الرئيسي (للعملاء)', url: baseOrigin },
-                    { key: 'track', label: 'صفحة تتبع الطلب', url: `${baseOrigin}#/track` },
-                    { key: 'admin', label: 'لوحة تحكم العميل (سلّمها للعميل)', url: `${baseOrigin}#/admin` },
-                    { key: 'dev', label: 'لوحة المطور السرية (ليك أنت فقط)', url: `${baseOrigin}#/dev` },
+                    { key: 'home', label: 'المتجر الرئيسي (للعملاء)', url: `${baseOrigin}/` },
+                    { key: 'track', label: 'صفحة تتبع الطلب', url: `${baseOrigin}/track` },
+                    { key: 'admin', label: 'لوحة تحكم العميل (سلّمها للعميل)', url: `${baseOrigin}/admin` },
+                    { key: 'admin-orders', label: 'الطلبات داخل لوحة العميل', url: `${baseOrigin}/admin/orders` },
+                    { key: 'admin-products', label: 'إدارة المنتجات والأسعار', url: `${baseOrigin}/admin/products` },
+                    { key: 'dev', label: 'لوحة المطور السرية (ليك أنت فقط)', url: `${baseOrigin}/dev` },
                   ].map((item) => (
                     <div
                       key={item.key}
@@ -2283,18 +2854,29 @@ export function DeveloperDashboard({
                           {item.url}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyValue(item.key, item.url)}
-                        className="min-w-[36px] min-h-[36px] rounded-lg bg-white/[0.06] hover:bg-[#FF6A13]/20 text-white/80 hover:text-[#FF8A3D] flex items-center justify-center shrink-0 transition-colors"
-                        title="نسخ الرابط"
-                      >
-                        {copiedKey === item.key ? (
-                          <Check className="w-4 h-4 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-4 h-4" />
-                        )}
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-w-[36px] min-h-[36px] rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-white/80 hover:text-white flex items-center justify-center transition-colors"
+                          title="فتح الرابط"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyValue(item.key, item.url)}
+                          className="min-w-[36px] min-h-[36px] rounded-lg bg-white/[0.06] hover:bg-[#FF6A13]/20 text-white/80 hover:text-[#FF8A3D] flex items-center justify-center transition-colors"
+                          title="نسخ الرابط"
+                        >
+                          {copiedKey === item.key ? (
+                            <Check className="w-4 h-4 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -2351,6 +2933,26 @@ export function DeveloperDashboard({
             <X className="w-4 h-4" />
           </button>
         </div>
+      )}
+      {show404Preview && (
+        <div className="fixed inset-0 z-[100] bg-black/85 overflow-y-auto">
+          <button
+            type="button"
+            onClick={() => setShow404Preview(false)}
+            className="fixed top-4 left-4 z-[110] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold backdrop-blur-md transition-colors"
+          >
+            <X className="w-4 h-4" />
+            <span>إغلاق المعاينة</span>
+          </button>
+          <MaintenanceScreen config={draft} isSubscriptionLocked />
+        </div>
+      )}
+      {showDevMsgPreview && (
+        <DeveloperMessageModal
+          message={devMsgDraft}
+          previewLabel="معاينة كما ستظهر للعميل"
+          onClose={() => setShowDevMsgPreview(false)}
+        />
       )}
     </div>
   );

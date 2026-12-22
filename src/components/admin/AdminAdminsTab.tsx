@@ -7,7 +7,10 @@ import {
   UserPlus,
   UserX,
 } from 'lucide-react';
-import { BOOTSTRAPPED_ADMIN_EMAIL } from '../../lib/firebase';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  provisionEmailPasswordAccount,
+} from '../../lib/firebase';
 import {
   addAdminEmail,
   removeAdminEmail,
@@ -34,6 +37,7 @@ export function AdminAdminsTab({
 }: AdminAdminsTabProps) {
   const [emailInput, setEmailInput] = useState('');
   const [labelInput, setLabelInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [removingEmail, setRemovingEmail] = useState('');
   const [confirmRemoveEmail, setConfirmRemoveEmail] = useState('');
@@ -50,18 +54,32 @@ export function AdminAdminsTab({
     e.preventDefault();
     const cleanEmail = emailInput.trim().toLowerCase();
     if (!EMAIL_KEY_PATTERN.test(cleanEmail)) {
-      onNotify('يرجى إدخال بريد جوجل إلكتروني صحيح.', true);
+      onNotify('يرجى إدخال بريد إلكتروني صحيح.', true);
+      return;
+    }
+    if (passwordInput && passwordInput.length < 6) {
+      onNotify('كلمة المرور يجب ألا تقل عن 6 أحرف.', true);
       return;
     }
     setSaving(true);
     try {
+      let note = ' يقدر الآن يسجّل الدخول بحساب جوجل أو بحسابه المؤكّد.';
+      if (passwordInput) {
+        const res = await provisionEmailPasswordAccount(cleanEmail, passwordInput);
+        if (res === 'created_email_sent') {
+          note = ' وتم إنشاء حساب الدخول وإرسال رابط تأكيد لبريده الإلكتروني.';
+        } else if (res === 'created_email_failed') {
+          note = ' وتم إنشاء حساب الدخول (يمكنه طلب رابط التفعيل عند أول دخول).';
+        } else {
+          note = ' (الحساب موجود بالفعل في Firebase Auth).';
+        }
+      }
       await addAdminEmail(cleanEmail, labelInput.trim() || 'مشرف متجر');
       setEmailInput('');
       setLabelInput('');
+      setPasswordInput('');
       await onReload();
-      onNotify(
-        `تمت إضافة "${cleanEmail}" كمشرف. يقدر الآن يسجّل الدخول بحساب جوجل.`
-      );
+      onNotify(`تمت إضافة "${cleanEmail}" كمشرف.${note}`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'تعذّرت إضافة المشرف.', true);
     } finally {
@@ -143,10 +161,9 @@ export function AdminAdminsTab({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-          <div className="sm:col-span-5">
+          <div className="sm:col-span-4">
             <label className="block text-xs font-bold text-white/75 mb-1.5">
-              البريد الإلكتروني (Google Email){' '}
-              <span className="text-[#FF6A13]">*</span>
+              البريد الإلكتروني <span className="text-[#FF6A13]">*</span>
             </label>
             <input
               type="email"
@@ -159,7 +176,7 @@ export function AdminAdminsTab({
             />
           </div>
 
-          <div className="sm:col-span-4">
+          <div className="sm:col-span-3">
             <label className="block text-xs font-bold text-white/75 mb-1.5">
               الاسم أو الصفة (اختياري)
             </label>
@@ -168,12 +185,28 @@ export function AdminAdminsTab({
               maxLength={80}
               value={labelInput}
               onChange={(e) => setLabelInput(e.target.value)}
-              placeholder="مثال: صاحب المتجر / مسؤول الطلبات"
+              placeholder="صاحب المتجر"
               className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none"
             />
           </div>
 
           <div className="sm:col-span-3">
+            <label className="block text-xs font-bold text-white/75 mb-1.5">
+              كلمة المرور (اختياري)
+            </label>
+            <input
+              type="password"
+              dir="ltr"
+              minLength={6}
+              autoComplete="new-password"
+              value={passwordInput}
+              onChange={(e) => setPasswordInput(e.target.value)}
+              placeholder="6 أحرف فأكثر"
+              className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none text-left"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
             <button
               type="submit"
               disabled={saving}
@@ -184,10 +217,13 @@ export function AdminAdminsTab({
               ) : (
                 <UserPlus className="w-4 h-4" />
               )}
-              <span>إضافة كمشرف</span>
+              <span>إضافة</span>
             </button>
           </div>
         </div>
+        <p className="text-[11px] text-white/45 leading-relaxed">
+          عند كتابة كلمة مرور، يتم إنشاء حساب الدخول وإرسال رابط تأكيد للبريد تلقائيًا دون تسجيل خروجك (ولا تُحفظ كلمة المرور داخل قاعدة البيانات).
+        </p>
       </form>
 
       {/* Initial Bootstrap Owner Card */}
