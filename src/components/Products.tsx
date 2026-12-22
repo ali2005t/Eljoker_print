@@ -1,5 +1,7 @@
 import { ArrowUpLeft } from 'lucide-react';
-import { IMAGES, PRODUCTS, buildWhatsAppUrl } from '../data/catalog';
+import { IMAGES, buildWhatsAppUrl } from '../data/catalog';
+import { useStore } from '../context/StoreContext';
+import { formatEgp } from '../types/store';
 import { ProductVisual } from './ProductVisual';
 import { Reveal } from './Reveal';
 import { SafeImage } from './SafeImage';
@@ -10,6 +12,8 @@ interface ProductsProps {
 }
 
 export function Products({ onSelectProduct }: ProductsProps) {
+  const { products } = useStore();
+
   return (
     <section
       id="products"
@@ -22,18 +26,22 @@ export function Products({ onSelectProduct }: ProductsProps) {
               <span className="text-[#FF6A13]">منتجاتنا</span>
             </h2>
             <p className="mt-3 text-base sm:text-lg text-white/70 leading-relaxed">
-              اضغط على أي منتج لفتح صفحته كاملة ومعرفة التفاصيل أو الطلب مباشرة
+              اضغط على أي منتج لفتح صفحته كاملة وتقديم طلبك مباشرة من الموقع أو
               عبر واتساب.
             </p>
           </div>
         </Reveal>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-          {PRODUCTS.map((product, index) => {
+          {products.map((product, index) => {
             const Icon = product.icon;
             const quickWhatsAppUrl = buildWhatsAppUrl(
               `أريد الاستفسار عن: ${product.name}`
             );
+            const hasPrice = product.price > 0 || Boolean(product.priceLabel?.trim());
+            const displayPrice =
+              product.priceLabel?.trim() ||
+              (product.price > 0 ? formatEgp(product.price) : '');
 
             return (
               <Reveal key={product.id} delayMs={Math.min((index % 4) * 45, 135)}>
@@ -70,6 +78,12 @@ export function Products({ onSelectProduct }: ProductsProps) {
                           {product.details}
                         </p>
                       )}
+
+                      {hasPrice && (
+                        <p className="mt-auto pt-3 text-sm font-extrabold text-[#FF6A13] tabular-nums">
+                          {displayPrice}
+                        </p>
+                      )}
                     </div>
                   </a>
 
@@ -83,7 +97,7 @@ export function Products({ onSelectProduct }: ProductsProps) {
                       }}
                       className="inline-flex items-center gap-1.5 text-xs font-bold text-white/85 hover:text-[#FF6A13] transition-colors whitespace-nowrap"
                     >
-                      <span>عرض صفحة المنتج</span>
+                      <span>عرض المنتج والطلب</span>
                       <ArrowUpLeft className="w-3.5 h-3.5" aria-hidden="true" />
                     </a>
 

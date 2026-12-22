@@ -1,18 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, MapPin } from 'lucide-react';
-import {
-  FACEBOOK_URL,
-  GOOGLE_MAPS_EMBED_URL,
-  GOOGLE_MAPS_SHORT_URL,
-  VERIFIED_ADDRESS,
-  WHATSAPP_NUMBER_LOCAL,
-  buildWhatsAppUrl,
-} from '../data/catalog';
+import { GOOGLE_MAPS_EMBED_URL } from '../data/catalog';
+import { useStore } from '../context/StoreContext';
+import { buildDynamicWhatsAppUrl } from '../types/store';
 import { FacebookIcon } from './FacebookIcon';
 import { Reveal } from './Reveal';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 export function Contact() {
+  const { siteConfig } = useStore();
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const [shouldLoadMap, setShouldLoadMap] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -42,7 +38,7 @@ export function Contact() {
 
   const handleCopyNumber = async () => {
     try {
-      await navigator.clipboard.writeText(WHATSAPP_NUMBER_LOCAL);
+      await navigator.clipboard.writeText(siteConfig.whatsappLocal);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -50,8 +46,9 @@ export function Contact() {
     }
   };
 
-  const contactWhatsAppUrl = buildWhatsAppUrl(
-    'السلام عليكم، أريد التواصل مع الجوكر برنت.'
+  const contactWhatsAppUrl = buildDynamicWhatsAppUrl(
+    siteConfig.whatsappLocal,
+    `السلام عليكم، أريد التواصل مع ${siteConfig.brandName}.`
   );
 
   return (
@@ -84,7 +81,7 @@ export function Contact() {
                       dir="ltr"
                       className="text-2xl sm:text-3xl font-extrabold text-white hover:text-[#FF6A13] transition-colors tabular-nums tracking-wide"
                     >
-                      {WHATSAPP_NUMBER_LOCAL}
+                      {siteConfig.whatsappLocal}
                     </a>
                     <button
                       type="button"
@@ -117,7 +114,7 @@ export function Contact() {
                       aria-hidden="true"
                     />
                     <p className="text-base leading-relaxed font-semibold">
-                      {VERIFIED_ADDRESS}
+                      {siteConfig.address}
                     </p>
                   </div>
                 </div>
@@ -127,7 +124,7 @@ export function Contact() {
                     صفحة فيسبوك الرسمية
                   </p>
                   <a
-                    href={FACEBOOK_URL}
+                    href={siteConfig.facebookUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="mt-2.5 inline-flex items-center gap-2.5 text-base font-bold text-white hover:text-[#FF6A13] transition-colors group"
@@ -154,7 +151,7 @@ export function Contact() {
                   <span>راسلنا على واتساب</span>
                 </a>
                 <a
-                  href={GOOGLE_MAPS_SHORT_URL}
+                  href={siteConfig.mapsUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg border border-white/25 hover:border-[#FF6A13] text-white hover:text-[#FF6A13] font-bold text-sm transition-colors whitespace-nowrap"

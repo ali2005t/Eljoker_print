@@ -1,0 +1,448 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized administrator account record for RBAC gating.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Verified administrator email address."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Administrator display name."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin was added."
+        }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Printable product or award item managed in the admin dashboard and displayed in the storefront.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "URL-safe product slug identifier."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Arabic product name."
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Short subtitle shown on product card."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 1000,
+          "description": "Detailed product description."
+        },
+        "price": {
+          "type": "number",
+          "description": "Base unit price in EGP (0 means price on request)."
+        },
+        "priceLabel": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional pricing note such as 'يبدأ من 250 ج.م'."
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Product image URL or bundled /src/assets/images/... path."
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Product category label."
+        },
+        "optionLabels": {
+          "type": "array",
+          "description": "Up to 10 variant or material option labels."
+        },
+        "specs": {
+          "type": "array",
+          "description": "Up to 10 bullet specification strings."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the product is visible in the public storefront."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Numeric ordering priority."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["id", "name", "summary", "price", "active", "updatedAt"]
+    },
+    "PaymentMethod": {
+      "title": "PaymentMethod",
+      "description": "Payment method shown to customers during checkout (e.g., Vodafone Cash, InstaPay, Cash on Delivery).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Payment method identifier."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Display name such as 'فودافون كاش'."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["wallet", "instapay", "bank", "cod"],
+          "description": "Method type category."
+        },
+        "accountDetails": {
+          "type": "string",
+          "maxLength": 180,
+          "description": "Phone number, InstaPay address, or bank account reference."
+        },
+        "instructions": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Short Arabic instruction displayed to customer after selecting this method."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this payment method is enabled."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Numeric display order."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["id", "name", "type", "active", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer print or award order submitted from the storefront checkout form.",
+      "type": "object",
+      "properties": {
+        "orderCode": {
+          "type": "string",
+          "pattern": "^[A-Z0-9\\-]{4,24}$",
+          "minLength": 4,
+          "maxLength": 24,
+          "description": "Human-readable order code e.g. JK-48219."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Customer full name."
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 24,
+          "description": "Customer WhatsApp or phone number."
+        },
+        "governorate": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Delivery governorate in Egypt."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Delivery street address or branch pickup note."
+        },
+        "productId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Ordered product ID."
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Ordered product name snapshot."
+        },
+        "variantLabel": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Selected option or material label."
+        },
+        "quantityTier": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Selected quantity tier label."
+        },
+        "quantityCount": {
+          "type": "number",
+          "description": "Requested numeric quantity between 1 and 100000."
+        },
+        "unitPrice": {
+          "type": "number",
+          "description": "Snapshot unit price in EGP (0 if price upon review)."
+        },
+        "estimatedTotal": {
+          "type": "number",
+          "description": "Estimated total in EGP (0 if price upon review)."
+        },
+        "paymentMethodId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 64,
+          "description": "Selected payment method ID."
+        },
+        "paymentMethodName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Selected payment method display label."
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["unpaid", "pending_review", "paid"],
+          "description": "Payment verification state."
+        },
+        "paymentReference": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional transfer reference number from customer."
+        },
+        "designImageData": {
+          "type": "string",
+          "maxLength": 320000,
+          "description": "Optional compressed base64 data URL (jpeg/png/webp) of the logo or image the customer wants printed."
+        },
+        "designImageName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Original filename of the uploaded print design image."
+        },
+        "paymentReceiptData": {
+          "type": "string",
+          "maxLength": 320000,
+          "description": "Optional compressed base64 data URL (jpeg/png/webp) of the payment transfer receipt screenshot."
+        },
+        "paymentReceiptName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Original filename of the uploaded payment receipt image."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Customer design notes or logo details."
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Internal admin note."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "reviewing", "in_production", "shipped", "completed", "cancelled"],
+          "description": "Order workflow state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when order was placed."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest status update."
+        }
+      },
+      "required": [
+        "orderCode",
+        "customerName",
+        "customerPhone",
+        "productId",
+        "productName",
+        "quantityCount",
+        "unitPrice",
+        "estimatedTotal",
+        "paymentMethodId",
+        "paymentMethodName",
+        "paymentStatus",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderTracking": {
+      "title": "OrderTracking",
+      "description": "Public non-PII tracking projection keyed by orderCode with hashed phone lookup for customers.",
+      "type": "object",
+      "properties": {
+        "orderCode": {
+          "type": "string",
+          "pattern": "^[A-Z0-9\\-]{4,24}$",
+          "minLength": 4,
+          "maxLength": 24
+        },
+        "phoneHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "minLength": 64,
+          "maxLength": 64,
+          "description": "SHA-256 hex hash of normalized phone digits (no raw phone stored)."
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "variantLabel": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "quantityTier": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "quantityCount": {
+          "type": "number"
+        },
+        "estimatedTotal": {
+          "type": "number"
+        },
+        "paymentMethodName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["unpaid", "pending_review", "paid"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "reviewing", "in_production", "shipped", "completed", "cancelled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderCode",
+        "phoneHash",
+        "productName",
+        "quantityCount",
+        "estimatedTotal",
+        "paymentMethodName",
+        "paymentStatus",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminEmail": {
+      "title": "AdminEmail",
+      "description": "Authorized admin Google email record keyed by lowercase email address for self-service RBAC.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional Arabic name or role label (e.g., صاحب المتجر / مسؤول الطلبات)."
+        },
+        "addedBy": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "label", "addedBy", "createdAt"]
+    },
+    "SecurityConfig": {
+      "title": "SecurityConfig",
+      "description": "Dashboard security toggle allowing admins to disable the initial bootstrap email after adding another admin.",
+      "type": "object",
+      "properties": {
+        "allowBootstrapOwner": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["allowBootstrapOwner", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Authorized admin accounts keyed by UID for dashboard RBAC."
+    },
+    "/adminEmails/{emailKey}": {
+      "schema": { "$ref": "#/entities/AdminEmail" },
+      "description": "Authorized admin accounts keyed by lowercase Google email address."
+    },
+    "/storeConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SecurityConfig" },
+      "description": "Admin-managed security settings including bootstrap owner toggle."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Storefront catalog products, pricing, and visibility."
+    },
+    "/paymentMethods/{methodId}": {
+      "schema": { "$ref": "#/entities/PaymentMethod" },
+      "description": "Configured payment options displayed at checkout."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders containing PII and optional image attachments; public create-only, admin-only read/update/delete."
+    },
+    "/orderTracking/{orderCode}": {
+      "schema": { "$ref": "#/entities/OrderTracking" },
+      "description": "Public non-PII status projection for customer order tracking by order code or hashed phone."
+    }
+  }
+}

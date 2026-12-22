@@ -1,48 +1,179 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   ArrowUpLeft,
+  Banknote,
+  Building2,
+  Check,
   CheckCircle2,
   ChevronLeft,
+  Copy,
+  Loader2,
   MapPin,
+  ShoppingBag,
+  Smartphone,
   Truck,
+  Wallet,
 } from 'lucide-react';
+import { QUANTITY_TIERS } from '../data/catalog';
+import { useStore } from '../context/StoreContext';
+import { type CompressedImageResult } from '../lib/imageUpload';
+import { submitOrder } from '../lib/storeService';
 import {
-  PRODUCTS,
-  QUANTITY_TIERS,
-  VERIFIED_ADDRESS,
-  buildWhatsAppUrl,
-  type ProductItem,
-} from '../data/catalog';
+  LIMITS,
+  buildDynamicWhatsAppUrl,
+  formatEgp,
+  type PaymentMethodType,
+  type StorefrontProduct,
+} from '../types/store';
+import { OrderImageUpload } from './OrderImageUpload';
 import { ProductVisual } from './ProductVisual';
 import { Reveal } from './Reveal';
 import { SectionDivider } from './SectionDivider';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface ProductPageProps {
-  product: ProductItem;
+  product: StorefrontProduct;
   onNavigateProduct: (id: string) => void;
   onBackHome: (sectionId?: string) => void;
+  onTrackOrder?: (orderCode: string) => void;
+}
+
+const EGYPT_GOVERNORATES = [
+  'القاهرة',
+  'الجيزة',
+  'القليوبية',
+  'الإسكندرية',
+  'الشرقية',
+  'الدقهلية',
+  'البحيرة',
+  'الغربية',
+  'المنوفية',
+  'كفر الشيخ',
+  'دمياط',
+  'بورسعيد',
+  'الإسماعيلية',
+  'السويس',
+  'الفيوم',
+  'بني سويف',
+  'المنيا',
+  'أسيوط',
+  'سوهاج',
+  'قنا',
+  'الأقصر',
+  'أسوان',
+  'البحر الأحمر',
+  'مطروح',
+  'جنوب سيناء',
+  'شمال سيناء',
+  'الوادي الجديد',
+];
+
+function getPaymentIcon(type: PaymentMethodType) {
+  switch (type) {
+    case 'wallet':
+      return Wallet;
+    case 'instapay':
+      return Smartphone;
+    case 'bank':
+      return Building2;
+    case 'cod':
+    default:
+      return Banknote;
+  }
+}
+
+function defaultCountForTier(tier: string): number {
+  if (tier === QUANTITY_TIERS[1]) return 10;
+  if (tier === QUANTITY_TIERS[2]) return 50;
+  return 1;
+}
+
+interface SubmittedOrderInfo {
+  orderCode: string;
+  productName: string;
+  variantLabel: string;
+  quantityTier: string;
+  quantityCount: number;
+  shippingFee: number;
+  governorate: string;
+  estimatedTotal: number;
+  paymentMethodName: string;
+  paymentAccount: string;
+  paymentInstructions: string;
+  paymentType: PaymentMethodType;
+  customerName: string;
+  customerPhone: string;
+  hasDesignImage: boolean;
+  hasPaymentReceipt: boolean;
 }
 
 export function ProductPage({
   product,
   onNavigateProduct,
   onBackHome,
+  onTrackOrder,
 }: ProductPageProps) {
+  const { products, paymentMethods, shippingZones, siteConfig } = useStore();
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [selectedQty, setSelectedQty] = useState<string>(QUANTITY_TIERS[0]);
+  const [quantityCount, setQuantityCount] = useState<number>(1);
   const [notes, setNotes] = useState('');
+
+  // Direct order form state
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [selectedZoneId, setSelectedZoneId] = useState<string>('');
+  const [address, setAddress] = useState('');
+  const [selectedPaymentId, setSelectedPaymentId] = useState<string>('');
+  const [paymentReference, setPaymentReference] = useState('');
+  const [designImage, setDesignImage] = useState<CompressedImageResult | null>(
+    null
+  );
+  const [paymentReceipt, setPaymentReceipt] =
+    useState<CompressedImageResult | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [submittedOrder, setSubmittedOrder] =
+    useState<SubmittedOrderInfo | null>(null);
+  const [copiedText, setCopiedText] = useState<string>('');
 
   useEffect(() => {
     setSelectedIndex(0);
     setSelectedQty(QUANTITY_TIERS[0]);
+    setQuantityCount(1);
     setNotes('');
+    setFormError('');
+    setSubmittedOrder(null);
+    setPaymentReference('');
+    setDesignImage(null);
+    setPaymentReceipt(null);
   }, [product]);
+
+  useEffect(() => {
+    if (paymentMethods.length === 0) return;
+    const stillExists = paymentMethods.some((m) => m.id === selectedPaymentId);
+    if (!stillExists) {
+      setSelectedPaymentId(paymentMethods[0].id);
+    }
+  }, [paymentMethods, selectedPaymentId]);
+
+  useEffect(() => {
+    if (shippingZones.length === 0) return;
+    const exists = shippingZones.some((z) => z.id === selectedZoneId);
+    if (!exists) {
+      const cairo = shippingZones.find((z) => z.id === 'cairo');
+      setSelectedZoneId(cairo ? cairo.id : shippingZones[0].id);
+    }
+  }, [shippingZones, selectedZoneId]);
 
   const selectedVariant = product.options[selectedIndex] ?? product.options[0];
   const selectedLabel = selectedVariant?.label ?? '';
   const trimmedNotes = notes.trim();
+  const activePayment =
+    paymentMethods.find((m) => m.id === selectedPaymentId) ?? paymentMethods[0];
+  const activeZone =
+    shippingZones.find((z) => z.id === selectedZoneId) ?? shippingZones[0];
 
   const distinctVariantImages = new Set(
     product.options.map((opt) => opt.image ?? product.image)
@@ -53,17 +184,143 @@ export function ProductPage({
     selectedQty as (typeof QUANTITY_TIERS)[number]
   );
 
+  const directOrderEnabled = siteConfig.featureDirectOrder !== false;
+  const shippingEnabled = siteConfig.featureShipping !== false;
+  const safeQty = Math.max(1, Math.min(LIMITS.QTY_MAX, Math.round(quantityCount) || 1));
+  const unitPrice = product.price > 0 ? product.price : 0;
+  const subtotal = unitPrice > 0 ? unitPrice * safeQty : 0;
+  const shippingFee =
+    shippingEnabled && activeZone ? Math.max(0, Number(activeZone.fee) || 0) : 0;
+  const totalWithShipping = subtotal > 0 ? subtotal + shippingFee : 0;
+  const selectedGovName = shippingEnabled ? (activeZone?.name ?? 'القاهرة') : '';
+  const hasPrice = unitPrice > 0 || Boolean(product.priceLabel?.trim());
+  const displayPrice =
+    product.priceLabel?.trim() || (unitPrice > 0 ? formatEgp(unitPrice) : '');
+
   const messageLines = [
     `السلام عليكم، أريد الاستفسار عن: ${product.name}`,
     selectedLabel ? `النوع المطلوب: ${selectedLabel}` : null,
-    `الكمية: ${selectedQty}`,
+    `الكمية: ${selectedQty} (${safeQty})`,
+    shippingEnabled && activeZone
+      ? `الشحن: ${activeZone.name} (${shippingFee > 0 ? formatEgp(shippingFee) : 'مجاني'})`
+      : null,
+    totalWithShipping > 0
+      ? shippingEnabled
+        ? `الإجمالي التقديري شامل الشحن: ${formatEgp(totalWithShipping)}`
+        : `الإجمالي التقديري: ${formatEgp(totalWithShipping)}`
+      : null,
     trimmedNotes ? `تفاصيل وملاحظات: ${trimmedNotes}` : null,
   ].filter(Boolean);
 
-  const orderWhatsAppUrl = buildWhatsAppUrl(messageLines.join('\n'));
+  const orderWhatsAppUrl = buildDynamicWhatsAppUrl(
+    siteConfig.whatsappLocal,
+    messageLines.join('\n')
+  );
   const Icon = product.icon;
 
-  const related = PRODUCTS.filter((item) => item.id !== product.id).slice(0, 4);
+  const related = products.filter((item) => item.id !== product.id).slice(0, 4);
+
+  const handleTierSelect = (qty: string) => {
+    setSelectedQty(qty);
+    setQuantityCount(defaultCountForTier(qty));
+  };
+
+  const handleCopy = async (text: string) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedText(text);
+      window.setTimeout(() => setCopiedText(''), 1800);
+    } catch {
+      // Ignore clipboard failures on restricted contexts
+    }
+  };
+
+  const handleDirectOrderSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+
+    const cleanName = customerName.trim();
+    const cleanPhone = customerPhone.trim();
+    if (cleanName.length < 2) {
+      setFormError('يرجى كتابة الاسم بالكامل.');
+      return;
+    }
+    if (cleanPhone.length < 8) {
+      setFormError('يرجى كتابة رقم هاتف أو واتساب صحيح.');
+      return;
+    }
+    if (!activePayment) {
+      setFormError('لا توجد طريقة دفع متاحة حاليًا، يرجى الطلب عبر واتساب.');
+      return;
+    }
+
+    if (siteConfig.ordersPaused) {
+      setFormError(siteConfig.ordersPausedMessage);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await submitOrder({
+        customerName: cleanName,
+        customerPhone: cleanPhone,
+        governorate: selectedGovName,
+        address: address.trim(),
+        productId: product.id,
+        productName: product.name,
+        variantLabel: selectedLabel,
+        quantityTier: selectedQty,
+        quantityCount: safeQty,
+        unitPrice,
+        shippingZoneId: shippingEnabled ? (activeZone?.id ?? '') : '',
+        shippingFee: shippingEnabled ? shippingFee : 0,
+        paymentMethodId: activePayment.id,
+        paymentMethodName: activePayment.name,
+        paymentType: activePayment.type,
+        paymentReference:
+          activePayment.type === 'cod' ? '' : paymentReference.trim(),
+        designImageData: designImage?.dataUrl ?? '',
+        designImageName: designImage?.fileName ?? '',
+        paymentReceiptData:
+          activePayment.type === 'cod' ? '' : paymentReceipt?.dataUrl ?? '',
+        paymentReceiptName:
+          activePayment.type === 'cod' ? '' : paymentReceipt?.fileName ?? '',
+        notes: trimmedNotes,
+      });
+
+      setSubmittedOrder({
+        orderCode: res.orderCode,
+        productName: product.name,
+        variantLabel: selectedLabel,
+        quantityTier: selectedQty,
+        quantityCount: safeQty,
+        shippingFee,
+        governorate: selectedGovName,
+        estimatedTotal: totalWithShipping,
+        paymentMethodName: activePayment.name,
+        paymentAccount: activePayment.accountDetails,
+        paymentInstructions: activePayment.instructions,
+        paymentType: activePayment.type,
+        customerName: cleanName,
+        customerPhone: cleanPhone,
+        hasDesignImage: Boolean(designImage),
+        hasPaymentReceipt:
+          activePayment.type !== 'cod' && Boolean(paymentReceipt),
+      });
+      setPaymentReference('');
+      setDesignImage(null);
+      setPaymentReceipt(null);
+    } catch (err) {
+      setFormError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'تعذّر إرسال الطلب حاليًا. يرجى المحاولة مرة أخرى أو الطلب عبر واتساب.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="pt-24 sm:pt-28 pb-16 sm:pb-24 bg-[#0B0B0D] min-h-screen">
@@ -197,14 +454,14 @@ export function ProductPage({
                     فرع حلوان، القاهرة
                   </h3>
                   <p className="mt-1 text-xs text-white/60 leading-relaxed">
-                    {VERIFIED_ADDRESS}
+                    {siteConfig.address}
                   </p>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Product Details & Order Builder */}
+          {/* Product Details & Direct Order Checkout */}
           <div className="lg:col-span-6 flex flex-col">
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 rounded-lg bg-[#141417] border border-white/10 flex items-center justify-center shrink-0">
@@ -215,47 +472,91 @@ export function ProductPage({
               </h1>
             </div>
 
-            {product.details && (
-              <p className="mt-3 text-sm font-semibold text-[#FF6A13]">
-                {product.details}
-              </p>
-            )}
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+              {product.details && (
+                <p className="text-sm font-semibold text-[#FF6A13]">
+                  {product.details}
+                </p>
+              )}
+              {hasPrice && (
+                <span className="text-lg font-extrabold text-white tabular-nums">
+                  {displayPrice}
+                </span>
+              )}
+            </div>
 
             <p className="mt-4 text-base sm:text-lg text-white/75 leading-[1.85]">
               {product.summary}
             </p>
 
             {/* Specs */}
-            <div className="mt-6 pt-6 border-t border-white/10 space-y-2.5">
-              {product.specs.map((spec) => (
-                <div
-                  key={spec}
-                  className="flex items-start gap-2.5 text-sm sm:text-[15px] text-white/85"
-                >
-                  <CheckCircle2
-                    className="w-4 h-4 text-[#FF6A13] shrink-0 mt-1"
-                    aria-hidden="true"
-                  />
-                  <span>{spec}</span>
-                </div>
-              ))}
-            </div>
+            {product.specs.length > 0 && (
+              <div className="mt-6 pt-6 border-t border-white/10 space-y-2.5">
+                {product.specs.map((spec) => (
+                  <div
+                    key={spec}
+                    className="flex items-start gap-2.5 text-sm sm:text-[15px] text-white/85"
+                  >
+                    <CheckCircle2
+                      className="w-4 h-4 text-[#FF6A13] shrink-0 mt-1"
+                      aria-hidden="true"
+                    />
+                    <span>{spec}</span>
+                  </div>
+                ))}
+              </div>
+            )}
 
-            {/* Interactive Order Customizer */}
-            <div className="mt-8 p-5 sm:p-6 rounded-2xl bg-[#141417] border border-white/10 space-y-5">
-              {product.options.length > 0 && (
+            {/* Order Confirmation View, WhatsApp-Only Card, or Direct Order Form */}
+            {!directOrderEnabled ? (
+              <div className="mt-8 p-5 sm:p-6 rounded-2xl bg-[#141417] border border-white/10 space-y-5">
+                <div className="flex items-center gap-2.5 pb-3 border-b border-white/[0.08]">
+                  <WhatsAppIcon className="w-5 h-5 text-[#25D366]" />
+                  <h2 className="text-lg font-extrabold text-white">
+                    اطلب عبر واتساب مباشرة
+                  </h2>
+                </div>
+
+                {product.options.length > 0 && (
+                  <div>
+                    <p className="text-sm font-extrabold text-white mb-2.5">
+                      اختر النوع أو الخامة:
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {product.options.map((opt, idx) => {
+                        const active = idx === selectedIndex;
+                        return (
+                          <button
+                            key={opt.label}
+                            type="button"
+                            onClick={() => setSelectedIndex(idx)}
+                            aria-pressed={active}
+                            className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-bold transition-colors ${
+                              active
+                                ? 'bg-[#FF6A13] text-white'
+                                : 'bg-[#0B0B0D] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <p className="text-sm font-extrabold text-white mb-2.5">
-                    اختر النوع أو الخامة:
+                    الكمية المطلوبة:
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    {product.options.map((opt, idx) => {
-                      const active = idx === selectedIndex;
+                    {QUANTITY_TIERS.map((qty) => {
+                      const active = selectedQty === qty;
                       return (
                         <button
-                          key={opt.label}
+                          key={qty}
                           type="button"
-                          onClick={() => setSelectedIndex(idx)}
+                          onClick={() => handleTierSelect(qty)}
                           aria-pressed={active}
                           className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-bold transition-colors ${
                             active
@@ -263,78 +564,610 @@ export function ProductPage({
                               : 'bg-[#0B0B0D] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
                           }`}
                         >
-                          {opt.label}
+                          {qty}
                         </button>
                       );
                     })}
                   </div>
                 </div>
-              )}
 
-              <div>
-                <p className="text-sm font-extrabold text-white mb-2.5">
-                  الكمية التقريبية:
+                <div>
+                  <label
+                    htmlFor="wa-order-notes"
+                    className="block text-xs font-bold text-white/80 mb-1.5"
+                  >
+                    تفاصيل إضافية (اختياري)
+                  </label>
+                  <textarea
+                    id="wa-order-notes"
+                    rows={2}
+                    maxLength={LIMITS.NOTES_MAX}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="المقاس أو الكتابة المطلوبة أو أي ملاحظات"
+                    className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 outline-none resize-none"
+                  />
+                </div>
+
+                <a
+                  href={orderWhatsAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full min-h-[52px] inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-lg bg-[#25D366] hover:bg-[#1FB857] text-[#051B0E] font-extrabold text-base transition-colors"
+                >
+                  <WhatsAppIcon className="w-5 h-5 shrink-0" />
+                  <span>إرسال تفاصيل الطلب على واتساب</span>
+                </a>
+                <p className="text-xs text-white/50 text-center">
+                  الطلب المباشر من النموذج متوقف حاليًا — تواصل معنا عبر واتساب وسنجهّز طلبك فورًا.
                 </p>
-                <div className="flex flex-wrap gap-2">
-                  {QUANTITY_TIERS.map((qty) => {
-                    const active = selectedQty === qty;
-                    return (
-                      <button
-                        key={qty}
-                        type="button"
-                        onClick={() => setSelectedQty(qty)}
-                        aria-pressed={active}
-                        className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-bold transition-colors ${
-                          active
-                            ? 'bg-[#FF6A13] text-white'
-                            : 'bg-[#0B0B0D] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
-                        }`}
-                      >
-                        {qty}
-                      </button>
-                    );
-                  })}
+              </div>
+            ) : submittedOrder ? (
+              <div className="mt-8 p-6 sm:p-7 rounded-2xl bg-[#141417] border border-emerald-500/40 space-y-5">
+                <div className="flex items-start gap-3">
+                  <div className="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-6 h-6 text-emerald-400" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-extrabold text-white">
+                      تم استلام طلبك بنجاح
+                    </h2>
+                    <p className="mt-1 text-sm text-white/70">
+                      وصل طلبك مباشرة إلى لوحة التحكم، وهنتواصل معاك على رقم{' '}
+                      <span dir="ltr" className="text-white font-bold tabular-nums">
+                        {submittedOrder.customerPhone}
+                      </span>{' '}
+                      لتأكيد كل التفاصيل.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#0B0B0D] border border-white/10 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs text-white/55">رقم الطلب</p>
+                    <p
+                      dir="ltr"
+                      className="text-lg font-extrabold text-[#FF6A13] tracking-wider tabular-nums"
+                    >
+                      {submittedOrder.orderCode}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(submittedOrder.orderCode)}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-bold text-white transition-colors"
+                  >
+                    {copiedText === submittedOrder.orderCode ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>تم النسخ</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>نسخ رقم الطلب</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="space-y-2 text-sm text-white/80">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-white/55">المنتج:</span>
+                    <span className="font-bold text-white">
+                      {submittedOrder.productName}
+                      {submittedOrder.variantLabel
+                        ? ` — ${submittedOrder.variantLabel}`
+                        : ''}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-white/55">الكمية:</span>
+                    <span className="font-bold text-white tabular-nums">
+                      {submittedOrder.quantityCount} ({submittedOrder.quantityTier})
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-white/55">الشحن ({submittedOrder.governorate}):</span>
+                    <span className="font-bold text-white tabular-nums">
+                      {submittedOrder.shippingFee > 0
+                        ? formatEgp(submittedOrder.shippingFee)
+                        : 'مجاني'}
+                    </span>
+                  </div>
+                  {submittedOrder.estimatedTotal > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-white/55">الإجمالي التقديري شامل الشحن:</span>
+                      <span className="font-extrabold text-[#FF6A13] tabular-nums">
+                        {formatEgp(submittedOrder.estimatedTotal)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-white/55">طريقة الدفع:</span>
+                    <span className="font-bold text-white">
+                      {submittedOrder.paymentMethodName}
+                    </span>
+                  </div>
+                  {(submittedOrder.hasDesignImage ||
+                    submittedOrder.hasPaymentReceipt) && (
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+                      <span className="text-white/55">المرفقات:</span>
+                      <span className="font-bold text-emerald-400">
+                        {[
+                          submittedOrder.hasDesignImage
+                            ? 'صورة التصميم/اللوجو'
+                            : null,
+                          submittedOrder.hasPaymentReceipt
+                            ? 'إيصال التحويل'
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' + ')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {(submittedOrder.paymentAccount ||
+                  submittedOrder.paymentInstructions) && (
+                  <div className="p-4 rounded-xl bg-[#FF6A13]/10 border border-[#FF6A13]/30 space-y-2">
+                    <p className="text-xs font-extrabold text-[#FF8A3D]">
+                      تعليمات الدفع ({submittedOrder.paymentMethodName})
+                    </p>
+                    {submittedOrder.paymentAccount && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span
+                          dir="ltr"
+                          className="text-sm font-extrabold text-white tabular-nums"
+                        >
+                          {submittedOrder.paymentAccount}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(submittedOrder.paymentAccount)}
+                          className="inline-flex items-center gap-1 text-xs font-bold text-[#FF8A3D] hover:text-white transition-colors"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>
+                            {copiedText === submittedOrder.paymentAccount
+                              ? 'تم النسخ'
+                              : 'نسخ'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                    {submittedOrder.paymentInstructions && (
+                      <p className="text-xs text-white/75 leading-relaxed">
+                        {submittedOrder.paymentInstructions}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-3 pt-1">
+                  <a
+                    href={buildDynamicWhatsAppUrl(
+                      siteConfig.whatsappLocal,
+                      [
+                        `السلام عليكم، قمت بإرسال طلب من الموقع برقم: ${submittedOrder.orderCode}`,
+                        `الاسم: ${submittedOrder.customerName}`,
+                        `المنتج: ${submittedOrder.productName}`,
+                        submittedOrder.variantLabel
+                          ? `النوع: ${submittedOrder.variantLabel}`
+                          : null,
+                        `الكمية: ${submittedOrder.quantityCount} (${submittedOrder.quantityTier})`,
+                        `الشحن: ${submittedOrder.governorate} (${submittedOrder.shippingFee > 0 ? formatEgp(submittedOrder.shippingFee) : 'مجاني'})`,
+                        `طريقة الدفع: ${submittedOrder.paymentMethodName}`,
+                      ]
+                        .filter(Boolean)
+                        .join('\n')
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 min-w-[200px] min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#25D366]/15 hover:bg-[#25D366]/25 border border-[#25D366]/50 text-[#4ADE80] font-bold text-sm transition-colors"
+                  >
+                    <WhatsAppIcon className="w-4 h-4 shrink-0" />
+                    <span>تأكيد الطلب عبر واتساب</span>
+                  </a>
+
+                  {onTrackOrder && (
+                    <button
+                      type="button"
+                      onClick={() => onTrackOrder(submittedOrder.orderCode)}
+                      className="min-h-[46px] px-5 py-2.5 rounded-lg bg-[#FF6A13] hover:bg-[#E55A0A] text-white text-sm font-bold transition-colors"
+                    >
+                      تتبع حالة طلبك
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setSubmittedOrder(null)}
+                    className="min-h-[46px] px-5 py-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white text-sm font-bold transition-colors"
+                  >
+                    طلب جديد
+                  </button>
                 </div>
               </div>
-
-              <div>
-                <label
-                  htmlFor="product-order-notes"
-                  className="block text-sm font-extrabold text-white mb-2"
-                >
-                  بيانات أو ملاحظات إضافية (اختياري)
-                </label>
-                <textarea
-                  id="product-order-notes"
-                  rows={2}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="مثال: المقاس، الاسم المطلوب كتابته، أو أي تفاصيل عن الشعار"
-                  className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 outline-none transition-colors resize-none"
-                />
-              </div>
-
-              <div className="p-3 rounded-lg bg-[#0B0B0D] border border-white/[0.08] text-xs text-white/75 flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="font-bold text-white/95">اختيارك الحالي:</span>
-                <span className="text-[#FF6A13] font-bold">
-                  {selectedLabel}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>{selectedQty}</span>
-              </div>
-
-              <a
-                href={orderWhatsAppUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full min-h-[52px] inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-lg bg-[#FF6A13] hover:bg-[#E55A0A] text-white font-bold text-base transition-colors"
+            ) : (
+              <form
+                onSubmit={handleDirectOrderSubmit}
+                className="mt-8 p-5 sm:p-6 rounded-2xl bg-[#141417] border border-white/10 space-y-5"
               >
-                <WhatsAppIcon className="w-5 h-5 shrink-0" />
-                <span>
-                  اطلب {selectedLabel || product.name} عبر واتساب
-                </span>
-              </a>
-            </div>
+                <div className="flex items-center gap-2.5 pb-3 border-b border-white/[0.08]">
+                  <ShoppingBag
+                    className="w-5 h-5 text-[#FF6A13]"
+                    aria-hidden="true"
+                  />
+                  <h2 className="text-lg font-extrabold text-white">
+                    اطلب مباشرة من الموقع
+                  </h2>
+                </div>
+
+                {product.options.length > 0 && (
+                  <div>
+                    <p className="text-sm font-extrabold text-white mb-2.5">
+                      اختر النوع أو الخامة:
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {product.options.map((opt, idx) => {
+                        const active = idx === selectedIndex;
+                        return (
+                          <button
+                            key={opt.label}
+                            type="button"
+                            onClick={() => setSelectedIndex(idx)}
+                            aria-pressed={active}
+                            className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-bold transition-colors ${
+                              active
+                                ? 'bg-[#FF6A13] text-white'
+                                : 'bg-[#0B0B0D] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <p className="text-sm font-extrabold text-white mb-2.5">
+                    الكمية المطلوبة:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {QUANTITY_TIERS.map((qty) => {
+                      const active = selectedQty === qty;
+                      return (
+                        <button
+                          key={qty}
+                          type="button"
+                          onClick={() => handleTierSelect(qty)}
+                          aria-pressed={active}
+                          className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-bold transition-colors ${
+                            active
+                              ? 'bg-[#FF6A13] text-white'
+                              : 'bg-[#0B0B0D] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
+                          }`}
+                        >
+                          {qty}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <label
+                      htmlFor="order-qty-count"
+                      className="text-xs font-bold text-white/65"
+                    >
+                      العدد:
+                    </label>
+                    <input
+                      id="order-qty-count"
+                      type="number"
+                      min={1}
+                      max={LIMITS.QTY_MAX}
+                      value={quantityCount}
+                      onChange={(e) =>
+                        setQuantityCount(
+                          Math.max(1, parseInt(e.target.value, 10) || 1)
+                        )
+                      }
+                      className="w-28 rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3 py-2 text-sm font-bold text-white outline-none transition-colors tabular-nums"
+                    />
+                    {subtotal > 0 && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm font-bold">
+                        <span className="text-white/70 tabular-nums">
+                          المنتج: {formatEgp(subtotal)}
+                        </span>
+                        {shippingEnabled && (
+                          <span className="text-sky-300 tabular-nums">
+                            + الشحن: {shippingFee > 0 ? formatEgp(shippingFee) : 'مجاني'}
+                          </span>
+                        )}
+                        <span className="font-extrabold text-[#FF6A13] tabular-nums">
+                          = الإجمالي: {formatEgp(totalWithShipping)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Customer Info */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2 border-t border-white/[0.08]">
+                  <div>
+                    <label
+                      htmlFor="order-customer-name"
+                      className="block text-xs font-bold text-white/80 mb-1.5"
+                    >
+                      الاسم بالكامل <span className="text-[#FF6A13]">*</span>
+                    </label>
+                    <input
+                      id="order-customer-name"
+                      type="text"
+                      required
+                      maxLength={LIMITS.CUSTOMER_NAME_MAX}
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder="مثال: أحمد محمد"
+                      className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 outline-none transition-colors"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="order-customer-phone"
+                      className="block text-xs font-bold text-white/80 mb-1.5"
+                    >
+                      رقم الهاتف / واتساب{' '}
+                      <span className="text-[#FF6A13]">*</span>
+                    </label>
+                    <input
+                      id="order-customer-phone"
+                      type="tel"
+                      dir="ltr"
+                      required
+                      maxLength={LIMITS.CUSTOMER_PHONE_MAX}
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder="01xxxxxxxxx"
+                      className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 outline-none transition-colors text-right tabular-nums"
+                    />
+                  </div>
+
+                  {shippingEnabled && (
+                    <div>
+                      <label
+                        htmlFor="order-governorate"
+                        className="block text-xs font-bold text-white/80 mb-1.5"
+                      >
+                        المحافظة / منطقة الشحن
+                      </label>
+                      <select
+                        id="order-governorate"
+                        value={selectedZoneId}
+                        onChange={(e) => setSelectedZoneId(e.target.value)}
+                        className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none transition-colors"
+                      >
+                        {shippingZones.map((zone) => (
+                          <option key={zone.id} value={zone.id} className="bg-[#0B0B0D]">
+                            {zone.name} — {zone.fee > 0 ? formatEgp(zone.fee) : 'مجاني'}
+                            {zone.estimatedDays ? ` (${zone.estimatedDays})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="order-address"
+                      className="block text-xs font-bold text-white/80 mb-1.5"
+                    >
+                      العنوان أو أقرب علامة
+                    </label>
+                    <input
+                      id="order-address"
+                      type="text"
+                      maxLength={LIMITS.ADDRESS_MAX}
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      placeholder="مثال: حلوان - شارع منصور"
+                      className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 outline-none transition-colors"
+                    />
+                  </div>
+                </div>
+
+                {/* Payment Method Selection */}
+                {paymentMethods.length > 0 && (
+                  <div className="pt-2 border-t border-white/[0.08] space-y-2.5">
+                    <p className="text-sm font-extrabold text-white">
+                      طريقة الدفع المناسبة:
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {paymentMethods.map((method) => {
+                        const PayIcon = getPaymentIcon(method.type);
+                        const isSelected = activePayment?.id === method.id;
+                        return (
+                          <button
+                            key={method.id}
+                            type="button"
+                            onClick={() => setSelectedPaymentId(method.id)}
+                            aria-pressed={isSelected}
+                            className={`flex items-center gap-2.5 p-3 rounded-xl border text-right transition-all ${
+                              isSelected
+                                ? 'bg-[#FF6A13]/12 border-[#FF6A13] text-white'
+                                : 'bg-[#0B0B0D] border-white/10 text-white/75 hover:border-white/25'
+                            }`}
+                          >
+                            <PayIcon
+                              className={`w-4 h-4 shrink-0 ${
+                                isSelected ? 'text-[#FF6A13]' : 'text-white/50'
+                              }`}
+                            />
+                            <span className="text-xs sm:text-sm font-bold truncate">
+                              {method.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {activePayment &&
+                      (activePayment.accountDetails ||
+                        activePayment.instructions) && (
+                        <div className="p-3.5 rounded-xl bg-[#0B0B0D] border border-white/[0.09] space-y-2">
+                          {activePayment.accountDetails && (
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span
+                                dir="ltr"
+                                className="text-sm font-extrabold text-[#FF6A13] tabular-nums"
+                              >
+                                {activePayment.accountDetails}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopy(activePayment.accountDetails)
+                                }
+                                className="inline-flex items-center gap-1 text-xs font-bold text-white/70 hover:text-white transition-colors"
+                              >
+                                {copiedText === activePayment.accountDetails ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                    <span>تم النسخ</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3.5 h-3.5" />
+                                    <span>نسخ الرقم</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          )}
+                          {activePayment.instructions && (
+                            <p className="text-xs text-white/65 leading-relaxed">
+                              {activePayment.instructions}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                    {activePayment && activePayment.type !== 'cod' && (
+                      <div className="space-y-3 pt-1">
+                        <div>
+                          <label
+                            htmlFor="order-pay-ref"
+                            className="block text-xs font-bold text-white/75 mb-1.5"
+                          >
+                            رقم عملية التحويل أو اسم المُحوّل (اختياري)
+                          </label>
+                          <input
+                            id="order-pay-ref"
+                            type="text"
+                            maxLength={LIMITS.PAY_REF_MAX}
+                            value={paymentReference}
+                            onChange={(e) => setPaymentReference(e.target.value)}
+                            placeholder="لو حولت العربون اكتب رقم العملية لتسريع المراجعة"
+                            className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 outline-none transition-colors"
+                          />
+                        </div>
+
+                        <OrderImageUpload
+                          id="order-payment-receipt"
+                          label="صورة إيصال التحويل / السكرين شوت (اختياري)"
+                          hint="ارفع لقطة شاشة التحويل لتصل مباشرة مع الطلب في لوحة التحكم"
+                          value={paymentReceipt}
+                          onChange={setPaymentReceipt}
+                          onError={setFormError}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-white/[0.08]">
+                  <OrderImageUpload
+                    id="order-design-image"
+                    label="صورة التصميم أو اللوجو المطلوب طباعته (اختياري)"
+                    hint="JPG أو PNG أو WebP — مثالي للشعارات، الصور الشخصية، أو ملف الطباعة"
+                    value={designImage}
+                    preserveTransparency
+                    onChange={setDesignImage}
+                    onError={setFormError}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="product-order-notes"
+                    className="block text-xs font-bold text-white/80 mb-1.5"
+                  >
+                    بيانات أو ملاحظات إضافية (اختياري)
+                  </label>
+                  <textarea
+                    id="product-order-notes"
+                    rows={2}
+                    maxLength={LIMITS.NOTES_MAX}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="مثال: المقاس، الاسم المطلوب كتابته، أو أي تفاصيل عن الشعار"
+                    className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 outline-none transition-colors resize-none"
+                  />
+                </div>
+
+                {formError && (
+                  <p
+                    role="alert"
+                    className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/40 text-xs sm:text-sm font-semibold text-rose-200"
+                  >
+                    {formError}
+                  </p>
+                )}
+
+                {siteConfig.ordersPaused && (
+                  <div className="p-3.5 rounded-xl bg-amber-500/12 border border-amber-500/35 text-xs sm:text-sm font-bold text-amber-200 leading-relaxed">
+                    {siteConfig.ordersPausedMessage}
+                  </div>
+                )}
+
+                <div className="space-y-2.5 pt-1">
+                  <button
+                    type="submit"
+                    disabled={submitting || siteConfig.ordersPaused}
+                    className="w-full min-h-[52px] inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-lg bg-[#FF6A13] hover:bg-[#E55A0A] disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-base transition-colors"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+                        <span>جاري إرسال الطلب...</span>
+                      </>
+                    ) : siteConfig.ordersPaused ? (
+                      <span>الطلبات الجديدة متوقفة مؤقتًا</span>
+                    ) : (
+                      <>
+                        <ShoppingBag className="w-5 h-5 shrink-0" />
+                        <span>إرسال الطلب الآن</span>
+                      </>
+                    )}
+                  </button>
+
+                  <a
+                    href={orderWhatsAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#0B0B0D] border border-white/12 hover:border-[#25D366]/65 text-white/85 hover:text-[#4ADE80] font-bold text-sm transition-colors"
+                  >
+                    <WhatsAppIcon className="w-4 h-4 text-[#25D366] shrink-0" />
+                    <span>أو استفسر مباشرة عبر واتساب</span>
+                  </a>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       </div>
@@ -396,3 +1229,4 @@ export function ProductPage({
     </div>
   );
 }
+

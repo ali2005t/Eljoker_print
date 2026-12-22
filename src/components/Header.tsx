@@ -1,19 +1,29 @@
 import { useEffect, useState } from 'react';
 import { Menu, X } from 'lucide-react';
-import { NAV_LINKS, buildWhatsAppUrl } from '../data/catalog';
+import { NAV_LINKS } from '../data/catalog';
+import { useStore } from '../context/StoreContext';
+import { buildDynamicWhatsAppUrl } from '../types/store';
 import { BrandLogo } from './BrandLogo';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface HeaderProps {
   onNavigateHome?: (sectionId?: string) => void;
+  onNavigateTrack?: () => void;
   isProductPage?: boolean;
+  isTrackPage?: boolean;
 }
 
-export function Header({ onNavigateHome, isProductPage = false }: HeaderProps) {
+export function Header({
+  onNavigateHome,
+  onNavigateTrack,
+  isProductPage = false,
+  isTrackPage = false,
+}: HeaderProps) {
+  const { siteConfig } = useStore();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeHref, setActiveHref] = useState<string>(
-    isProductPage ? '#products' : '#top'
+    isTrackPage ? '#track' : isProductPage ? '#products' : '#top'
   );
 
   useEffect(() => {
@@ -29,6 +39,10 @@ export function Header({ onNavigateHome, isProductPage = false }: HeaderProps) {
   }, [isProductPage]);
 
   useEffect(() => {
+    if (isTrackPage) {
+      setActiveHref('#track');
+      return;
+    }
     if (isProductPage) {
       setActiveHref('#products');
       return;
@@ -77,8 +91,9 @@ export function Header({ onNavigateHome, isProductPage = false }: HeaderProps) {
     setMenuOpen(false);
   };
 
-  const headerCtaUrl = buildWhatsAppUrl(
-    'السلام عليكم، أريد الاستفسار عن منتجات الجوكر برنت.'
+  const headerCtaUrl = buildDynamicWhatsAppUrl(
+    siteConfig.whatsappLocal,
+    `السلام عليكم، أريد الاستفسار عن منتجات ${siteConfig.brandName}.`
   );
 
   return (
@@ -163,7 +178,26 @@ export function Header({ onNavigateHome, isProductPage = false }: HeaderProps) {
         </nav>
 
         {/* Actions (left side in RTL) */}
-        <div className="md:justify-self-end flex items-center gap-2.5 shrink-0">
+        <div className="md:justify-self-end flex items-center gap-2 shrink-0">
+          {siteConfig.featureOrderTracking !== false && (
+            <a
+              href="#/track"
+              onClick={(e) => {
+                if (onNavigateTrack) {
+                  e.preventDefault();
+                  onNavigateTrack();
+                }
+              }}
+              className={`hidden sm:inline-flex items-center justify-center rounded-lg border font-bold leading-none whitespace-nowrap shrink-0 transition-all duration-200 ${
+                isTrackPage
+                  ? 'border-[#FF6A13] bg-[#FF6A13]/15 text-[#FF8A3D]'
+                  : 'border-white/15 bg-white/[0.04] hover:border-[#FF6A13]/70 text-white/85 hover:text-white'
+              } ${scrolled ? 'h-9 px-3.5 text-[12.5px]' : 'h-10 px-4 text-[13px]'}`}
+            >
+              تتبع الطلب
+            </a>
+          )}
+
           <a
             href={headerCtaUrl}
             target="_blank"
@@ -237,6 +271,25 @@ export function Header({ onNavigateHome, isProductPage = false }: HeaderProps) {
                 </a>
               );
             })}
+            {siteConfig.featureOrderTracking !== false && (
+              <a
+                href="#/track"
+                onClick={(e) => {
+                  if (onNavigateTrack) {
+                    e.preventDefault();
+                    onNavigateTrack();
+                  }
+                  setMenuOpen(false);
+                }}
+                className={`mt-1 h-12 flex items-center px-4 rounded-lg text-[15px] font-bold border transition-colors ${
+                  isTrackPage
+                    ? 'border-[#FF6A13] bg-[#FF6A13]/15 text-[#FF8A3D]'
+                    : 'border-white/10 bg-white/[0.04] text-white/90 hover:border-[#FF6A13]/60'
+                }`}
+              >
+                تتبع الطلب
+              </a>
+            )}
             <a
               href={headerCtaUrl}
               target="_blank"

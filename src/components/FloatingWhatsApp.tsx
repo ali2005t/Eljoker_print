@@ -1,8 +1,13 @@
-import { buildWhatsAppUrl } from '../data/catalog';
+import { useStore } from '../context/StoreContext';
+import { buildDynamicWhatsAppUrl } from '../types/store';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 export function FloatingWhatsApp() {
-  const url = buildWhatsAppUrl('السلام عليكم، أريد الاستفسار من الجوكر برنت.');
+  const { siteConfig } = useStore();
+  const url = buildDynamicWhatsAppUrl(
+    siteConfig.whatsappLocal,
+    `السلام عليكم، أريد الاستفسار من ${siteConfig.brandName}.`
+  );
 
   return (
     <a

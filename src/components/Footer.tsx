@@ -1,23 +1,43 @@
+import { useRef } from 'react';
 import { ArrowUp, ExternalLink, MapPin } from 'lucide-react';
-import {
-  FACEBOOK_URL,
-  GOOGLE_MAPS_SHORT_URL,
-  NAV_LINKS,
-  SITE_DOMAIN,
-  VERIFIED_ADDRESS,
-  WHATSAPP_NUMBER_LOCAL,
-  buildWhatsAppUrl,
-} from '../data/catalog';
+import { NAV_LINKS } from '../data/catalog';
+import { useStore } from '../context/StoreContext';
+import { buildDynamicWhatsAppUrl } from '../types/store';
 import { FacebookIcon } from './FacebookIcon';
 import { FooterCalligraphyMotion } from './FooterCalligraphyMotion';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface FooterProps {
   onNavigateHome?: (sectionId?: string) => void;
+  onNavigateTrack?: () => void;
+  onNavigateAdmin?: () => void;
+  onOpenDev?: () => void;
 }
 
-export function Footer({ onNavigateHome }: FooterProps) {
+export function Footer({
+  onNavigateHome,
+  onNavigateTrack,
+  onNavigateAdmin,
+  onOpenDev,
+}: FooterProps) {
+  const { siteConfig } = useStore();
   const year = new Date().getFullYear();
+  const tapCountRef = useRef(0);
+  const tapTimerRef = useRef<number | null>(null);
+
+  const handleCopyrightTap = () => {
+    if (!onOpenDev) return;
+    tapCountRef.current += 1;
+    if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+    if (tapCountRef.current >= 5) {
+      tapCountRef.current = 0;
+      onOpenDev();
+      return;
+    }
+    tapTimerRef.current = window.setTimeout(() => {
+      tapCountRef.current = 0;
+    }, 2500);
+  };
 
   const handleLinkClick = (
     e: React.MouseEvent<HTMLAnchorElement>,
@@ -38,8 +58,9 @@ export function Footer({ onNavigateHome }: FooterProps) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const footerWhatsAppUrl = buildWhatsAppUrl(
-    'السلام عليكم، أريد التواصل مع الجوكر برنت.'
+  const footerWhatsAppUrl = buildDynamicWhatsAppUrl(
+    siteConfig.whatsappLocal,
+    `السلام عليكم، أريد التواصل مع ${siteConfig.brandName}.`
   );
 
   return (
@@ -101,7 +122,7 @@ export function Footer({ onNavigateHome }: FooterProps) {
               </a>
 
               <a
-                href={FACEBOOK_URL}
+                href={siteConfig.facebookUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="min-h-[48px] inline-flex items-center justify-center gap-2.5 px-6 py-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/15 hover:border-[#1877F2]/70 text-white font-bold text-sm sm:text-base transition-all duration-200 hover:-translate-y-0.5 whitespace-nowrap"
@@ -126,10 +147,10 @@ export function Footer({ onNavigateHome }: FooterProps) {
                 className="w-4 h-4 text-[#FF6A13] shrink-0 mt-1"
                 aria-hidden="true"
               />
-              <span>{VERIFIED_ADDRESS}</span>
+              <span>{siteConfig.address}</span>
             </p>
             <a
-              href={GOOGLE_MAPS_SHORT_URL}
+              href={siteConfig.mapsUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-[#FF6A13] hover:text-[#FF8A3D] transition-colors"
@@ -161,6 +182,26 @@ export function Footer({ onNavigateHome }: FooterProps) {
                   </a>
                 </li>
               ))}
+              {siteConfig.featureOrderTracking !== false && (
+                <li>
+                  <a
+                    href="#/track"
+                    onClick={(e) => {
+                      if (onNavigateTrack) {
+                        e.preventDefault();
+                        onNavigateTrack();
+                      }
+                    }}
+                    className="inline-flex items-center gap-2 text-sm font-semibold text-[#FF8A3D] hover:text-white transition-colors group"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="w-0 group-hover:w-2 h-[2px] rounded-full bg-[#FF6A13] transition-all duration-200"
+                    />
+                    <span>تتبع الطلب</span>
+                  </a>
+                </li>
+              )}
             </ul>
           </div>
 
@@ -178,7 +219,7 @@ export function Footer({ onNavigateHome }: FooterProps) {
               className="mt-4 inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-white/[0.04] border border-white/10 hover:border-[#25D366]/65 text-base font-extrabold text-white hover:text-[#25D366] transition-all duration-200 tabular-nums"
             >
               <WhatsAppIcon className="w-4 h-4 text-[#25D366] shrink-0" />
-              <span>{WHATSAPP_NUMBER_LOCAL}</span>
+              <span>{siteConfig.whatsappLocal}</span>
             </a>
             <p className="mt-3 text-xs text-white/50 leading-relaxed">
               توصيل وشحن لجميع محافظات مصر مع أسعار خاصة للكميات.
@@ -192,7 +233,7 @@ export function Footer({ onNavigateHome }: FooterProps) {
               <span>حسابات التواصل</span>
             </h3>
             <a
-              href={FACEBOOK_URL}
+              href={siteConfig.facebookUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="mt-4 inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-white/[0.04] border border-white/10 hover:border-[#1877F2]/70 text-sm font-bold text-white/90 hover:text-white transition-all duration-200 group"
@@ -204,18 +245,43 @@ export function Footer({ onNavigateHome }: FooterProps) {
               dir="ltr"
               className="mt-3 text-xs font-semibold text-white/45 tracking-wide"
             >
-              {SITE_DOMAIN}
+              {siteConfig.domain}
             </p>
           </div>
         </div>
 
         {/* Bottom Copyright Bar */}
         <div className="pt-6 border-t border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-white/50">
-          <p className="font-semibold">
-            © {year} <span className="text-white/80">الجوكر برنت</span>. جميع الحقوق محفوظة.
-          </p>
+          <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3 text-center sm:text-right">
+            <p
+              onClick={handleCopyrightTap}
+              className="font-semibold select-none cursor-default"
+            >
+              © {year} <span className="text-white/80">{siteConfig.brandName}</span>. جميع الحقوق محفوظة.
+            </p>
+            <span className="hidden sm:inline text-white/20" aria-hidden="true">·</span>
+            <p dir="ltr" className="text-[11px] font-semibold text-white/45 tracking-wide">
+              Powered by{' '}
+              <span className="text-[#FF8A3D] font-extrabold">
+                ASAS Software Solutions
+              </span>
+            </p>
+          </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <a
+              href="#/admin"
+              onClick={(e) => {
+                if (onNavigateAdmin) {
+                  e.preventDefault();
+                  onNavigateAdmin();
+                }
+              }}
+              className="text-white/40 hover:text-[#FF6A13] font-semibold transition-colors"
+            >
+              لوحة التحكم
+            </a>
+            <span className="text-white/20" aria-hidden="true">·</span>
             <span>توصيل لجميع محافظات مصر</span>
             <button
               type="button"
