@@ -14,6 +14,7 @@ import { MarqueeStrip } from './components/MarqueeStrip';
 import { OrderTrackingPage } from './components/OrderTrackingPage';
 import { ProductPage } from './components/ProductPage';
 import { Products } from './components/Products';
+import { PromoBannerStrip } from './components/PromoBannerStrip';
 import { SafetyVests } from './components/SafetyVests';
 import { ScrollProgress } from './components/ScrollProgress';
 import { SectionDivider } from './components/SectionDivider';
@@ -40,6 +41,10 @@ function normalizeAdminRoute(raw?: string): {
   switch ((raw || '').toLowerCase()) {
     case 'products':
       return { tab: 'products' };
+    case 'promos':
+    case 'offers':
+    case 'ads':
+      return { tab: 'promos' };
     case 'shipping':
       return { tab: 'shipping' };
     case 'profits':
@@ -146,7 +151,7 @@ const ANNOUNCEMENT_TONE_CLASSES: Record<string, string> = {
 };
 
 function AppShell() {
-  const { products, catalogLoading, siteConfig, isDeveloper } = useStore();
+  const { products, promoBanners, catalogLoading, siteConfig, isDeveloper } = useStore();
   const [route, setRoute] = useState<RouteState>(() => parseRouteFromLocation());
   const [showIntro, setShowIntro] = useState<boolean>(
     () =>
@@ -415,6 +420,24 @@ function AppShell() {
           )}
         </div>
       )}
+      {!showAnnouncement && (
+        <PromoBannerStrip
+          banners={promoBanners}
+          placement="top"
+          onInternalNavigate={(url) => {
+            const next = parsePath(url);
+            if (next.view === 'track') {
+              handleNavigateTrack(next.code);
+            } else if (next.view === 'product') {
+              handleSelectProduct(next.productId);
+            } else if (next.view === 'admin') {
+              handleNavigateAdmin(next.tab);
+            } else {
+              handleNavigateHome('products');
+            }
+          }}
+        />
+      )}
       <main className="flex-1">
         {route.view === 'track' && siteConfig.featureOrderTracking !== false ? (
           <OrderTrackingPage
@@ -454,6 +477,22 @@ function AppShell() {
           <>
             <Hero heroReady={!showIntro} />
             {siteConfig.showMarqueeStrip !== false && <MarqueeStrip />}
+            <PromoBannerStrip
+              banners={promoBanners}
+              placement="hero"
+              onInternalNavigate={(url) => {
+                const next = parsePath(url);
+                if (next.view === 'track') {
+                  handleNavigateTrack(next.code);
+                } else if (next.view === 'product') {
+                  handleSelectProduct(next.productId);
+                } else if (next.view === 'admin') {
+                  handleNavigateAdmin(next.tab);
+                } else {
+                  handleNavigateHome('products');
+                }
+              }}
+            />
             <Products onSelectProduct={handleSelectProduct} />
             {siteConfig.showWorkshopBanner !== false && <WorkshopBanner />}
             {siteConfig.showSafetyVests !== false && <SafetyVests />}

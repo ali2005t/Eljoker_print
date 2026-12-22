@@ -5,8 +5,10 @@ import {
   EyeOff,
   ImagePlus,
   Loader2,
+  Palette,
   Pencil,
   Plus,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -22,9 +24,13 @@ import {
 import {
   LIMITS,
   formatEgp,
+  formatOptionVariantToken,
   isSafeImageDataUrl,
+  parseOptionVariantToken,
+  parsePriceInput,
   slugifyProductId,
   type FirestoreProductDoc,
+  type ParsedOptionToken,
 } from '../../types/store';
 import { SafeImage } from '../SafeImage';
 
@@ -58,6 +64,34 @@ const IMAGE_PRESETS: { label: string; url: string }[] = [
   { label: 'تيشيرتات ويونيفورم', url: IMAGES.prodMugsTshirts },
 ];
 
+const COLOR_PRESETS: Array<{ label: string; hex: string }> = [
+  { label: 'أسود', hex: '#18181B' },
+  { label: 'أبيض', hex: '#F8FAFC' },
+  { label: 'برتقالي', hex: '#FF6A13' },
+  { label: 'أحمر', hex: '#DC2626' },
+  { label: 'كحلي', hex: '#1E3A8A' },
+  { label: 'أزرق سماوي', hex: '#0284C7' },
+  { label: 'أخضر', hex: '#16A34A' },
+  { label: 'أصفر فسفوري', hex: '#EAB308' },
+  { label: 'ذهبي', hex: '#D49526' },
+  { label: 'فضي', hex: '#94A3B8' },
+  { label: 'رمادي', hex: '#52525B' },
+  { label: 'وردي / بينك', hex: '#EC4899' },
+];
+
+const STYLE_PRESETS = [
+  'كريستال',
+  'خشب',
+  'أكريليك',
+  'نحاس',
+  'كلاسيك',
+  'أوفر سايز',
+  'لامع',
+  'مط',
+  'حفر ليزر',
+  'طباعة ألوان',
+];
+
 interface ProductFormState {
   isNew: boolean;
   id: string;
@@ -69,7 +103,7 @@ interface ProductFormState {
   priceLabel: string;
   imageUrl: string;
   category: string;
-  optionsText: string;
+  variants: ParsedOptionToken[];
   specsText: string;
   sortOrder: string;
   active: boolean;
@@ -86,7 +120,7 @@ const EMPTY_FORM: ProductFormState = {
   priceLabel: '',
   imageUrl: IMAGES.heroAwards,
   category: 'منتجات الجوكر برنت',
-  optionsText: '',
+  variants: [],
   specsText: '',
   sortOrder: '1',
   active: true,
@@ -111,6 +145,9 @@ export function AdminProductsTab({
     fileName: string;
     approxKb: number;
   } | null>(null);
+  const [newColorName, setNewColorName] = useState('');
+  const [newColorHex, setNewColorHex] = useState('#FF6A13');
+  const [newStyleName, setNewStyleName] = useState('');
 
   const formRef = useRef<HTMLFormElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -142,12 +179,15 @@ export function AdminProductsTab({
       name: item.name,
       details: item.details ?? '',
       summary: item.summary ?? '',
-      price: String(item.price ?? 0),
+      price: String(parsePriceInput(item.price)),
       unitCost: String(productCosts[item.id] ?? 0),
       priceLabel: item.priceLabel ?? '',
       imageUrl: item.imageUrl || IMAGES.heroAwards,
       category: item.category || 'منتجات الجوكر برنت',
-      optionsText: (item.optionLabels ?? []).join('\n'),
+      variants: (item.optionLabels ?? [])
+        .map((s) => parseOptionVariantToken(s))
+        .filter((t) => t.label.length > 0)
+        .slice(0, LIMITS.ARRAY_MAX),
       specsText: (item.specs ?? []).join('\n'),
       sortOrder: String(item.sortOrder ?? 1),
       active: Boolean(item.active),
@@ -230,9 +270,8 @@ export function AdminProductsTab({
       ? slugifyProductId(form.id.trim() || cleanName, 'prod')
       : form.id;
 
-    const optionLabels = form.optionsText
-      .split(/\n|,/)
-      .map((s) => s.trim())
+    const optionLabels = form.variants
+      .map((v) => formatOptionVariantToken(v))
       .filter(Boolean)
       .slice(0, LIMITS.ARRAY_MAX);
     const specs = form.specsText
@@ -243,13 +282,14 @@ export function AdminProductsTab({
 
     setSaving(true);
     try {
-      const cleanUnitCost = Math.max(0, Number(form.unitCost) || 0);
+      const cleanSellPrice = parsePriceInput(form.price);
+      const cleanUnitCost = parsePriceInput(form.unitCost);
       await saveProductAdmin({
         id: finalId,
         name: cleanName,
         details: form.details.trim(),
         summary: cleanSummary,
-        price: Math.max(0, Number(form.price) || 0),
+        price: cleanSellPrice,
         priceLabel: form.priceLabel.trim(),
         imageUrl: form.imageUrl.trim(),
         category: form.category.trim() || 'منتجات الجوكر برنت',
@@ -259,18 +299,68 @@ export function AdminProductsTab({
         active: form.active,
         isNew: form.isNew,
       });
-      await saveProductCostAdmin(finalId, cleanUnitCost);
-      onCostSaved(finalId, cleanUnitCost);
+
+      let costWarning = false;
+      try {
+        await saveProductCostAdmin(finalId, cleanUnitCost);
+        onCostSaved(finalId, cleanUnitCost);
+      } catch {
+        costWarning = true;
+      }
+
       await onReload();
       setForm(null);
-      onNotify(
-        form.isNew ? `تمت إضافة المنتج "${cleanName}"` : `تم تعديل "${cleanName}"`
-      );
+      if (costWarning) {
+        onNotify(
+          `تم حفظ "${cleanName}" وسعر البيع، لكن تعذّر حفظ التكلفة السرية.`,
+          true
+        );
+      } else {
+        onNotify(
+          form.isNew ? `تمت إضافة المنتج "${cleanName}"` : `تم تعديل "${cleanName}"`
+        );
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'تعذّر حفظ المنتج.', true);
     } finally {
       setSaving(false);
     }
+  };
+
+  const addVariantOption = (token: ParsedOptionToken) => {
+    if (!form) return;
+    const cleanLabel = token.label.trim();
+    if (!cleanLabel) return;
+    if (form.variants.length >= LIMITS.ARRAY_MAX) {
+      onNotify(`الحد الأقصى للخيارات (ألوان + ستايلات) هو ${LIMITS.ARRAY_MAX} خيارات للمنتج.`, true);
+      return;
+    }
+    const alreadyExists = form.variants.some(
+      (v) => v.label.trim().toLowerCase() === cleanLabel.toLowerCase()
+    );
+    if (alreadyExists) {
+      onNotify(`الخيار "${cleanLabel}" مضاف بالفعل.`);
+      return;
+    }
+    setForm({
+      ...form,
+      variants: [
+        ...form.variants,
+        {
+          label: cleanLabel.slice(0, 72),
+          colorHex: token.colorHex,
+          styleKind: token.styleKind,
+        },
+      ],
+    });
+  };
+
+  const removeVariantOption = (idx: number) => {
+    if (!form) return;
+    setForm({
+      ...form,
+      variants: form.variants.filter((_, i) => i !== idx),
+    });
   };
 
   const handleToggleActive = async (item: FirestoreProductDoc) => {
@@ -422,17 +512,24 @@ export function AdminProductsTab({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-white/75 mb-1.5">
-                سعر البيع للقطعة (ج.م) — 0 عند التواصل
+              <label className="block text-xs font-bold text-[#FF8A3D] mb-1.5">
+                سعر البيع للعميل (ج.م) — 0 عند التواصل
               </label>
               <input
-                type="number"
-                min={0}
-                max={LIMITS.PRICE_MAX}
+                type="text"
+                inputMode="decimal"
+                dir="ltr"
                 value={form.price}
                 onChange={(e) => setForm({ ...form, price: e.target.value })}
-                className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3 py-2.5 text-sm font-bold text-white outline-none tabular-nums"
+                placeholder="مثال: 250"
+                className="w-full rounded-lg bg-[#0B0B0D] border border-[#FF6A13]/40 focus:border-[#FF6A13] px-3 py-2.5 text-sm font-bold text-white outline-none tabular-nums text-right"
               />
+              <p className="mt-1 text-[11px] font-bold text-white/60 tabular-nums">
+                سيظهر للعميل:{' '}
+                <span className="text-[#FF8A3D]">
+                  {form.priceLabel.trim() || formatEgp(parsePriceInput(form.price))}
+                </span>
+              </p>
             </div>
 
             <div>
@@ -440,24 +537,25 @@ export function AdminProductsTab({
                 سعر التكلفة للقطعة (سري — لا يظهر للعميل)
               </label>
               <input
-                type="number"
-                min={0}
-                max={LIMITS.PRICE_MAX}
+                type="text"
+                inputMode="decimal"
+                dir="ltr"
                 value={form.unitCost}
                 onChange={(e) => setForm({ ...form, unitCost: e.target.value })}
-                className="w-full rounded-lg bg-[#0B0B0D] border border-amber-500/30 focus:border-amber-400 px-3 py-2.5 text-sm font-bold text-amber-200 outline-none tabular-nums"
+                placeholder="0"
+                className="w-full rounded-lg bg-[#0B0B0D] border border-amber-500/30 focus:border-amber-400 px-3 py-2.5 text-sm font-bold text-amber-200 outline-none tabular-nums text-right"
               />
-              {(Number(form.price) || 0) > 0 && (Number(form.unitCost) || 0) > 0 && (
+              {parsePriceInput(form.price) > 0 && parsePriceInput(form.unitCost) > 0 && (
                 <p
                   className={`mt-1 text-[11px] font-bold tabular-nums ${
-                    Number(form.price) - Number(form.unitCost) < 0
+                    parsePriceInput(form.price) - parsePriceInput(form.unitCost) < 0
                       ? 'text-rose-400'
                       : 'text-emerald-400'
                   }`}
                 >
                   ربح القطعة المتوقع:{' '}
                   {new Intl.NumberFormat('ar-EG').format(
-                    Math.round(Number(form.price) - Number(form.unitCost))
+                    Math.round(parsePriceInput(form.price) - parsePriceInput(form.unitCost))
                   )}{' '}
                   ج.م
                 </p>
@@ -662,36 +760,198 @@ export function AdminProductsTab({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-white/75 mb-1.5">
-                الأنواع أو الألوان (سطر لكل خيار — حد أقصى 10)
-              </label>
-              <textarea
-                rows={3}
-                value={form.optionsText}
-                onChange={(e) =>
-                  setForm({ ...form, optionsText: e.target.value })
-                }
-                placeholder={'كريستال\nخشب\nأكريليك'}
-                className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3 py-2 text-xs text-white outline-none resize-none"
-              />
+          {/* Interactive Colors & Styles Builder */}
+          <div className="rounded-xl bg-[#0B0B0D] border border-white/10 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Palette className="w-4 h-4 text-[#FF6A13]" />
+                <p className="text-sm font-extrabold text-white">
+                  الألوان والستايلات / الخامات ({form.variants.length}/{LIMITS.ARRAY_MAX})
+                </p>
+              </div>
+              <p className="text-[11px] text-white/50">
+                تظهر للعميل داخل صفحة المنتج كأزرار اختيار بألوان حقيقية
+              </p>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-white/75 mb-1.5">
-                المميزات والمواصفات (سطر لكل نقطة — حد أقصى 10)
-              </label>
-              <textarea
-                rows={3}
-                value={form.specsText}
-                onChange={(e) =>
-                  setForm({ ...form, specsText: e.target.value })
-                }
-                placeholder={'طباعة عالية الدقة\nمتاح تنفيذ الكميات'}
-                className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3 py-2 text-xs text-white outline-none resize-none"
-              />
+            {/* Active Added Variants */}
+            {form.variants.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {form.variants.map((v, idx) => (
+                  <div
+                    key={`${v.label}-${idx}`}
+                    className="inline-flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-lg bg-[#141417] border border-white/15 text-xs font-bold text-white"
+                  >
+                    {v.colorHex ? (
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border border-white/50 shrink-0"
+                        style={{ backgroundColor: v.colorHex }}
+                      />
+                    ) : (
+                      <Sparkles className="w-3 h-3 text-[#FF8A3D] shrink-0" />
+                    )}
+                    <span>{v.label}</span>
+                    <span className="text-[10px] text-white/40">
+                      {v.styleKind === 'color' || v.colorHex ? 'لون' : 'ستايل'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeVariantOption(idx)}
+                      aria-label={`حذف ${v.label}`}
+                      className="w-5 h-5 rounded hover:bg-rose-500/20 text-white/55 hover:text-rose-300 flex items-center justify-center transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-white/45">
+                لم تضف ألوان أو ستايلات بعد — اختر من القوالب السريعة بالأسفل أو اكتب أي خيار مخصص.
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-white/[0.07]">
+              {/* Add Color */}
+              <div className="space-y-2.5">
+                <p className="text-xs font-bold text-white/80">إضافة لون</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {COLOR_PRESETS.map((c) => (
+                    <button
+                      key={c.label}
+                      type="button"
+                      disabled={form.variants.length >= LIMITS.ARRAY_MAX}
+                      onClick={() =>
+                        addVariantOption({
+                          label: c.label,
+                          colorHex: c.hex,
+                          styleKind: 'color',
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#141417] border border-white/10 hover:border-[#FF6A13] disabled:opacity-45 text-[11px] font-bold text-white/85 transition-colors"
+                    >
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/40 shrink-0"
+                        style={{ backgroundColor: c.hex }}
+                      />
+                      <span>{c.label}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="color"
+                    value={newColorHex}
+                    onChange={(e) => setNewColorHex(e.target.value)}
+                    aria-label="اختيار درجة اللون"
+                    className="w-10 h-9 rounded-lg bg-[#141417] border border-white/15 cursor-pointer shrink-0 p-0.5"
+                  />
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={newColorName}
+                    onChange={(e) => setNewColorName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addVariantOption({
+                          label: newColorName,
+                          colorHex: newColorHex,
+                          styleKind: 'color',
+                        });
+                        setNewColorName('');
+                      }
+                    }}
+                    placeholder="اسم لون مخصص (مثال: نبيتي)"
+                    className="flex-1 min-w-0 rounded-lg bg-[#141417] border border-white/15 focus:border-[#FF6A13] px-3 py-2 text-xs text-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      addVariantOption({
+                        label: newColorName,
+                        colorHex: newColorHex,
+                        styleKind: 'color',
+                      });
+                      setNewColorName('');
+                    }}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#FF6A13] hover:bg-[#E55A0A] text-white text-xs font-bold shrink-0"
+                  >
+                    + لون
+                  </button>
+                </div>
+              </div>
+
+              {/* Add Style / Material */}
+              <div className="space-y-2.5">
+                <p className="text-xs font-bold text-white/80">
+                  إضافة ستايل / خامة / مقاس
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {STYLE_PRESETS.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      disabled={form.variants.length >= LIMITS.ARRAY_MAX}
+                      onClick={() =>
+                        addVariantOption({ label: s, styleKind: 'style' })
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-[#141417] border border-white/10 hover:border-[#FF6A13] disabled:opacity-45 text-[11px] font-bold text-white/85 transition-colors"
+                    >
+                      + {s}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={newStyleName}
+                    onChange={(e) => setNewStyleName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addVariantOption({
+                          label: newStyleName,
+                          styleKind: 'style',
+                        });
+                        setNewStyleName('');
+                      }
+                    }}
+                    placeholder="ستايل أو مقاس (مثال: مقاس XL أو ملكي)"
+                    className="flex-1 min-w-0 rounded-lg bg-[#141417] border border-white/15 focus:border-[#FF6A13] px-3 py-2 text-xs text-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      addVariantOption({
+                        label: newStyleName,
+                        styleKind: 'style',
+                      });
+                      setNewStyleName('');
+                    }}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white/[0.1] hover:bg-[#FF6A13] text-white text-xs font-bold shrink-0 transition-colors"
+                  >
+                    + ستايل
+                  </button>
+                </div>
+              </div>
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-white/75 mb-1.5">
+              المميزات والمواصفات (سطر لكل نقطة — حد أقصى 10)
+            </label>
+            <textarea
+              rows={3}
+              value={form.specsText}
+              onChange={(e) =>
+                setForm({ ...form, specsText: e.target.value })
+              }
+              placeholder={'طباعة عالية الدقة\nمتاح تنفيذ الكميات'}
+              className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3 py-2 text-xs text-white outline-none resize-none"
+            />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 pt-2">

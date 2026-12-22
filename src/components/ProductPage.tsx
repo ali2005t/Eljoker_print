@@ -148,7 +148,13 @@ export function ProductPage({
     setPaymentReference('');
     setDesignImage(null);
     setPaymentReceipt(null);
-  }, [product]);
+  }, [product.id]);
+
+  useEffect(() => {
+    if (selectedIndex >= product.options.length && product.options.length > 0) {
+      setSelectedIndex(0);
+    }
+  }, [product.options.length, selectedIndex]);
 
   useEffect(() => {
     if (paymentMethods.length === 0) return;
@@ -198,6 +204,14 @@ export function ProductPage({
     (unitPrice > 0 || Boolean(product.priceLabel?.trim()));
   const displayPrice =
     product.priceLabel?.trim() || (unitPrice > 0 ? formatEgp(unitPrice) : '');
+  const colorOptionIndices = product.options
+    .map((o, idx) => (o.styleKind === 'color' || Boolean(o.colorHex) ? idx : -1))
+    .filter((idx) => idx >= 0);
+  const styleOptionIndices = product.options
+    .map((o, idx) => (o.styleKind === 'color' || Boolean(o.colorHex) ? -1 : idx))
+    .filter((idx) => idx >= 0);
+  const hasBothColorsAndStyles =
+    colorOptionIndices.length > 0 && styleOptionIndices.length > 0;
 
   const messageLines = [
     `السلام عليكم، أريد الاستفسار عن: ${product.name}`,
@@ -481,7 +495,7 @@ export function ProductPage({
                 </p>
               )}
               {hasPrice && (
-                <span className="text-lg font-extrabold text-white tabular-nums">
+                <span className="inline-flex items-center px-3 py-1 rounded-xl bg-[#FF6A13]/15 border border-[#FF6A13]/45 text-lg font-extrabold text-[#FF8A3D] tabular-nums">
                   {displayPrice}
                 </span>
               )}
@@ -520,30 +534,105 @@ export function ProductPage({
                 </div>
 
                 {product.options.length > 0 && (
-                  <div>
-                    <p className="text-sm font-extrabold text-white mb-2.5">
-                      اختر النوع أو الخامة:
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {product.options.map((opt, idx) => {
-                        const active = idx === selectedIndex;
-                        return (
-                          <button
-                            key={opt.label}
-                            type="button"
-                            onClick={() => setSelectedIndex(idx)}
-                            aria-pressed={active}
-                            className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-bold transition-colors ${
-                              active
-                                ? 'bg-[#FF6A13] text-white'
-                                : 'bg-[#0B0B0D] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <div className="space-y-3">
+                    {hasBothColorsAndStyles ? (
+                      <>
+                        <div>
+                          <p className="text-sm font-extrabold text-white mb-2">
+                            اختر اللون:
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {colorOptionIndices.map((idx) => {
+                              const opt = product.options[idx];
+                              const active = idx === selectedIndex;
+                              return (
+                                <button
+                                  key={`${opt.label}-${idx}`}
+                                  type="button"
+                                  onClick={() => setSelectedIndex(idx)}
+                                  aria-pressed={active}
+                                  className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                                    active
+                                      ? 'bg-[#FF6A13] text-white ring-1 ring-[#FF8A3D]'
+                                      : 'bg-[#0B0B0D] text-white/85 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
+                                  }`}
+                                >
+                                  {opt.colorHex && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="w-4 h-4 rounded-full border border-white/50 shrink-0"
+                                      style={{ backgroundColor: opt.colorHex }}
+                                    />
+                                  )}
+                                  <span>{opt.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div>
+                          <p className="text-sm font-extrabold text-white mb-2">
+                            اختر الستايل / الخامة:
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {styleOptionIndices.map((idx) => {
+                              const opt = product.options[idx];
+                              const active = idx === selectedIndex;
+                              return (
+                                <button
+                                  key={`${opt.label}-${idx}`}
+                                  type="button"
+                                  onClick={() => setSelectedIndex(idx)}
+                                  aria-pressed={active}
+                                  className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-bold transition-colors ${
+                                    active
+                                      ? 'bg-[#FF6A13] text-white'
+                                      : 'bg-[#0B0B0D] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <div>
+                        <p className="text-sm font-extrabold text-white mb-2.5">
+                          {colorOptionIndices.length > 0
+                            ? 'اختر اللون:'
+                            : 'اختر النوع أو الستايل / الخامة:'}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {product.options.map((opt, idx) => {
+                            const active = idx === selectedIndex;
+                            return (
+                              <button
+                                key={`${opt.label}-${idx}`}
+                                type="button"
+                                onClick={() => setSelectedIndex(idx)}
+                                aria-pressed={active}
+                                className={`min-h-[40px] inline-flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-bold transition-colors ${
+                                  active
+                                    ? 'bg-[#FF6A13] text-white'
+                                    : 'bg-[#0B0B0D] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
+                                }`}
+                              >
+                                {opt.colorHex && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-4 h-4 rounded-full border border-white/50 shrink-0"
+                                    style={{ backgroundColor: opt.colorHex }}
+                                  />
+                                )}
+                                <span>{opt.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -808,30 +897,105 @@ export function ProductPage({
                 </div>
 
                 {product.options.length > 0 && (
-                  <div>
-                    <p className="text-sm font-extrabold text-white mb-2.5">
-                      اختر النوع أو الخامة:
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {product.options.map((opt, idx) => {
-                        const active = idx === selectedIndex;
-                        return (
-                          <button
-                            key={opt.label}
-                            type="button"
-                            onClick={() => setSelectedIndex(idx)}
-                            aria-pressed={active}
-                            className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-bold transition-colors ${
-                              active
-                                ? 'bg-[#FF6A13] text-white'
-                                : 'bg-[#0B0B0D] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <div className="space-y-3">
+                    {hasBothColorsAndStyles ? (
+                      <>
+                        <div>
+                          <p className="text-sm font-extrabold text-white mb-2">
+                            اختر اللون:
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {colorOptionIndices.map((idx) => {
+                              const opt = product.options[idx];
+                              const active = idx === selectedIndex;
+                              return (
+                                <button
+                                  key={`${opt.label}-${idx}`}
+                                  type="button"
+                                  onClick={() => setSelectedIndex(idx)}
+                                  aria-pressed={active}
+                                  className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                                    active
+                                      ? 'bg-[#FF6A13] text-white ring-1 ring-[#FF8A3D]'
+                                      : 'bg-[#0B0B0D] text-white/85 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
+                                  }`}
+                                >
+                                  {opt.colorHex && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="w-4 h-4 rounded-full border border-white/50 shrink-0"
+                                      style={{ backgroundColor: opt.colorHex }}
+                                    />
+                                  )}
+                                  <span>{opt.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div>
+                          <p className="text-sm font-extrabold text-white mb-2">
+                            اختر الستايل / الخامة:
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {styleOptionIndices.map((idx) => {
+                              const opt = product.options[idx];
+                              const active = idx === selectedIndex;
+                              return (
+                                <button
+                                  key={`${opt.label}-${idx}`}
+                                  type="button"
+                                  onClick={() => setSelectedIndex(idx)}
+                                  aria-pressed={active}
+                                  className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-bold transition-colors ${
+                                    active
+                                      ? 'bg-[#FF6A13] text-white'
+                                      : 'bg-[#0B0B0D] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <div>
+                        <p className="text-sm font-extrabold text-white mb-2.5">
+                          {colorOptionIndices.length > 0
+                            ? 'اختر اللون:'
+                            : 'اختر النوع أو الستايل / الخامة:'}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {product.options.map((opt, idx) => {
+                            const active = idx === selectedIndex;
+                            return (
+                              <button
+                                key={`${opt.label}-${idx}`}
+                                type="button"
+                                onClick={() => setSelectedIndex(idx)}
+                                aria-pressed={active}
+                                className={`min-h-[40px] inline-flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-bold transition-colors ${
+                                  active
+                                    ? 'bg-[#FF6A13] text-white'
+                                    : 'bg-[#0B0B0D] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
+                                }`}
+                              >
+                                {opt.colorHex && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-4 h-4 rounded-full border border-white/50 shrink-0"
+                                    style={{ backgroundColor: opt.colorHex }}
+                                  />
+                                )}
+                                <span>{opt.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1218,6 +1382,12 @@ export function ProductPage({
                       {item.details}
                     </p>
                   )}
+                  {siteConfig.showPrices !== false &&
+                    (item.price > 0 || Boolean(item.priceLabel?.trim())) && (
+                      <p className="mt-1.5 text-xs font-extrabold text-[#FF8A3D] tabular-nums">
+                        {item.priceLabel?.trim() || formatEgp(item.price)}
+                      </p>
+                    )}
                 </div>
                 <ArrowUpLeft
                   className="w-4 h-4 text-white/40 group-hover:text-[#FF6A13] shrink-0 transition-colors"

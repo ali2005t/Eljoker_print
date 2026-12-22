@@ -81,10 +81,18 @@ export function Products({ onSelectProduct }: ProductsProps) {
                         </p>
                       )}
 
-                      {hasPrice && (
-                        <p className="mt-auto pt-3 text-sm font-extrabold text-[#FF6A13] tabular-nums">
-                          {displayPrice}
-                        </p>
+                      {siteConfig.showPrices !== false && (
+                        <div className="mt-auto pt-3 flex items-center justify-between gap-2">
+                          {hasPrice ? (
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#FF6A13]/15 border border-[#FF6A13]/40 text-sm font-extrabold text-[#FF8A3D] tabular-nums">
+                              {displayPrice}
+                            </span>
+                          ) : (
+                            <span className="text-xs font-semibold text-white/45">
+                              السعر عند التواصل
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
                   </a>

@@ -106,8 +106,15 @@ export function ProductVisual({
 
         {large && selectedVariant && (
           <div className="pointer-events-none absolute top-3 right-3 max-w-[84%] px-3 py-1.5 rounded-lg bg-[#0B0B0D]/85 backdrop-blur-sm border border-[#FF6A13]/45 text-right">
-            <p className="text-xs font-extrabold text-[#FF6A13]">
-              {selectedVariant.label}
+            <p className="text-xs font-extrabold text-[#FF6A13] flex items-center gap-1.5">
+              {selectedVariant.colorHex && (
+                <span
+                  aria-hidden="true"
+                  className="w-3 h-3 rounded-full border border-white/50 shrink-0"
+                  style={{ backgroundColor: selectedVariant.colorHex }}
+                />
+              )}
+              <span>{selectedVariant.label}</span>
             </p>
             {selectedVariant.note && (
               <p className="text-[11px] text-white/75 mt-0.5">
@@ -178,8 +185,15 @@ export function ProductVisual({
       {/* Live selected option preview caption (only on large ProductPage preview) */}
       {large && selectedVariant && (
         <div className="pointer-events-none absolute top-3 right-3 max-w-[82%] px-3 py-1.5 rounded-lg bg-[#0B0B0D]/85 backdrop-blur-sm border border-[#FF6A13]/45 text-right">
-          <p className="text-xs font-extrabold text-[#FF6A13]">
-            {selectedVariant.label}
+          <p className="text-xs font-extrabold text-[#FF6A13] flex items-center gap-1.5">
+            {selectedVariant.colorHex && (
+              <span
+                aria-hidden="true"
+                className="w-3.5 h-3.5 rounded-full border border-white/60 shrink-0 shadow-sm"
+                style={{ backgroundColor: selectedVariant.colorHex }}
+              />
+            )}
+            <span>{selectedVariant.label}</span>
           </p>
           {selectedVariant.note && (
             <p className="text-[11px] text-white/80 mt-0.5 leading-snug">

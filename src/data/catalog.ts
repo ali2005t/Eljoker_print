@@ -99,6 +99,10 @@ export interface ProductOptionVariant {
   billboardTheme?: 'orange' | 'dark' | 'gold';
   /** Short hint shown inside the live preview tag */
   note?: string;
+  /** Optional hex swatch color for color variants (e.g. "#FF6A13") */
+  colorHex?: string;
+  /** Optional variant kind to separate colors from styles/materials */
+  styleKind?: 'color' | 'style';
 }
 
 export interface ProductItem {

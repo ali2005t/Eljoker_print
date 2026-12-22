@@ -22,9 +22,11 @@ import {
   checkIsDeveloperUser,
   fetchPublicPaymentMethods,
   fetchPublicProducts,
+  fetchPublicPromos,
   fetchPublicShippingZones,
   subscribePublicPaymentMethods,
   subscribePublicProducts,
+  subscribePublicPromos,
   subscribePublicShippingZones,
   subscribePublicSiteConfig,
 } from '../lib/storeService';
@@ -34,6 +36,7 @@ import {
   DEFAULT_SHIPPING_ZONES,
   DEFAULT_SITE_CONFIG,
   type PaymentMethodRecord,
+  type PromoBannerRecord,
   type ShippingZoneRecord,
   type SiteConfig,
   type StorefrontProduct,
@@ -81,6 +84,7 @@ function mapFirebaseAuthError(err: unknown): string | null {
 
 interface StoreContextValue {
   products: StorefrontProduct[];
+  promoBanners: PromoBannerRecord[];
   paymentMethods: PaymentMethodRecord[];
   shippingZones: ShippingZoneRecord[];
   siteConfig: SiteConfig;
@@ -110,6 +114,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [products, setProducts] = useState<StorefrontProduct[]>(() =>
     PRODUCTS.map((p, i) => bundledToStorefront(p, i))
   );
+  const [promoBanners, setPromoBanners] = useState<PromoBannerRecord[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodRecord[]>(
     () => DEFAULT_PAYMENT_METHODS.filter((m) => m.active)
   );
@@ -135,12 +140,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const refreshCatalog = useCallback(async () => {
     setCatalogLoading(true);
     try {
-      const [liveProducts, livePayments, liveZones] = await Promise.all([
+      const [liveProducts, livePromos, livePayments, liveZones] = await Promise.all([
         fetchPublicProducts(),
+        fetchPublicPromos(),
         fetchPublicPaymentMethods(),
         fetchPublicShippingZones(),
       ]);
       setProducts(liveProducts);
+      setPromoBanners(livePromos);
       setPaymentMethods(livePayments);
       setShippingZones(liveZones);
     } finally {
@@ -165,6 +172,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       markReady();
     });
 
+    const unsubPromos = subscribePublicPromos((list) => {
+      setPromoBanners(list);
+    });
+
     const unsubPayments = subscribePublicPaymentMethods((list) => {
       setPaymentMethods(list);
       paymentsReady = true;
@@ -181,6 +192,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     return () => {
       unsubProducts();
+      unsubPromos();
       unsubPayments();
       unsubShipping();
       unsubSiteConfig();
@@ -417,6 +429,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     <StoreContext.Provider
       value={{
         products,
+        promoBanners,
         paymentMethods,
         shippingZones,
         siteConfig,

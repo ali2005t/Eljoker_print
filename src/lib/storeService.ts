@@ -26,13 +26,19 @@ import {
   ID_PATTERN,
   LIMITS,
   ORDER_CODE_PATTERN,
+  PROMO_BANNER_CATEGORY,
   buildMergedOptionVariants,
   generateOrderCode,
   hashPhoneForTracking,
+  isPromoBannerDoc,
   isSafeImageDataUrl,
   normalizeEgyptPhone,
+  parseOptionVariantToken,
+  parsePriceInput,
+  promoDocToBanner,
   sanitizeImageUrl,
   sanitizeOrderCodeInput,
+  sanitizePromoUrl,
   type AdminEmailRecord,
   type AuditLogRecord,
   type DevEmailRecord,
@@ -46,6 +52,9 @@ import {
   type PaymentMethodType,
   type PaymentStatus,
   type ProductCostRecord,
+  type PromoBannerPlacement,
+  type PromoBannerRecord,
+  type PromoBannerTone,
   type ReceiptVerificationResult,
   type ShippingZoneRecord,
   type SiteConfig,
@@ -88,16 +97,28 @@ export function mergeDbProductWithBundled(
   docData: FirestoreProductDoc
 ): StorefrontProduct {
   const base = PRODUCTS.find((p) => p.id === docData.id);
+  const rawDbImg = (docData.imageUrl || '').trim();
+  const hasCustomMainImage = Boolean(base && rawDbImg && rawDbImg !== base.image);
   const safeImage = sanitizeImageUrl(
-    docData.imageUrl || '',
+    rawDbImg,
     base?.image ?? IMAGES.heroAwards
   );
+  const parsedTokens = (docData.optionLabels ?? [])
+    .map((s) => parseOptionVariantToken(s))
+    .filter((t) => t.label.length > 0)
+    .slice(0, LIMITS.ARRAY_MAX);
+
   const options = base
-    ? buildMergedOptionVariants(base.options, docData.optionLabels ?? [])
-    : (docData.optionLabels ?? [])
-        .filter((s) => s.trim().length > 0)
-        .slice(0, LIMITS.ARRAY_MAX)
-        .map((label) => ({ label }));
+    ? buildMergedOptionVariants(
+        base.options,
+        docData.optionLabels ?? [],
+        hasCustomMainImage
+      )
+    : parsedTokens.map((t) => ({
+        label: t.label,
+        colorHex: t.colorHex,
+        styleKind: t.styleKind,
+      }));
 
   return {
     id: docData.id,
@@ -107,13 +128,13 @@ export function mergeDbProductWithBundled(
     icon: base?.icon ?? Package,
     image: safeImage,
     imagePosition: base?.imagePosition ?? 'object-center',
-    useBillboardMockup: base?.useBillboardMockup,
+    useBillboardMockup: base?.useBillboardMockup && !hasCustomMainImage,
     options: options.length > 0 ? options : base?.options ?? [{ label: 'قياسي' }],
     specs:
       docData.specs && docData.specs.length > 0
         ? docData.specs
         : base?.specs ?? [],
-    price: Number(docData.price) || 0,
+    price: parsePriceInput(docData.price),
     priceLabel: docData.priceLabel || '',
     category: docData.category || 'منتجات الجوكر برنت',
     active: Boolean(docData.active),
@@ -196,12 +217,18 @@ export async function fetchPublicProducts(): Promise<StorefrontProduct[]> {
       return PRODUCTS.map((p, i) => bundledToStorefront(p, i));
     }
 
-    const dbProducts = snap.docs.map((d) =>
-      mergeDbProductWithBundled({
+    const rawDocs = snap.docs
+      .map((d) => ({
         ...(d.data() as FirestoreProductDoc),
         id: d.id,
-      })
-    );
+      }))
+      .filter((d) => !isPromoBannerDoc(d));
+
+    if (rawDocs.length === 0) {
+      return PRODUCTS.map((p, i) => bundledToStorefront(p, i));
+    }
+
+    const dbProducts = rawDocs.map((d) => mergeDbProductWithBundled(d));
     return dbProducts.sort((a, b) => a.sortOrder - b.sortOrder);
   } catch (error) {
     console.error('Falling back to bundled catalog:', error);
@@ -250,13 +277,20 @@ export function subscribePublicProducts(
         onData(PRODUCTS.map((p, i) => bundledToStorefront(p, i)));
         return;
       }
-      const dbProducts = snap.docs
-        .map((d) =>
-          mergeDbProductWithBundled({
-            ...(d.data() as FirestoreProductDoc),
-            id: d.id,
-          })
-        )
+      const rawDocs = snap.docs
+        .map((d) => ({
+          ...(d.data() as FirestoreProductDoc),
+          id: d.id,
+        }))
+        .filter((d) => !isPromoBannerDoc(d));
+
+      if (rawDocs.length === 0) {
+        onData(PRODUCTS.map((p, i) => bundledToStorefront(p, i)));
+        return;
+      }
+
+      const dbProducts = rawDocs
+        .map((d) => mergeDbProductWithBundled(d))
         .sort((a, b) => a.sortOrder - b.sortOrder);
       onData(dbProducts);
     },
@@ -542,6 +576,7 @@ export async function fetchAllProductsAdmin(): Promise<FirestoreProductDoc[]> {
     const snap = await getDocs(query(collection(db, path), limit(100)));
     return snap.docs
       .map((d) => ({ ...(d.data() as FirestoreProductDoc), id: d.id }))
+      .filter((d) => !isPromoBannerDoc(d))
       .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -1783,3 +1818,168 @@ export async function saveDevMessageDeveloper(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+// ---- Promotional Banners & Discounts (Admin/Developer CRUD, Public Read) ----
+// Stored inside /products with category='__promo_banner__' so client admins can
+// publish banners immediately under the existing hardened firestore.rules.
+
+export async function fetchPublicPromos(): Promise<PromoBannerRecord[]> {
+  try {
+    const q = query(
+      collection(db, 'products'),
+      where('active', '==', true),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ ...(d.data() as FirestoreProductDoc), id: d.id }))
+      .filter((d) => isPromoBannerDoc(d))
+      .map((d) => promoDocToBanner(d))
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  } catch {
+    return [];
+  }
+}
+
+export function subscribePublicPromos(
+  onData: (banners: PromoBannerRecord[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'products'),
+    where('active', '==', true),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => ({ ...(d.data() as FirestoreProductDoc), id: d.id }))
+        .filter((d) => isPromoBannerDoc(d))
+        .map((d) => promoDocToBanner(d))
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      onData(list);
+    },
+    () => {
+      onData([]);
+    }
+  );
+}
+
+export async function fetchAllPromosAdmin(): Promise<PromoBannerRecord[]> {
+  const path = 'products';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(100)));
+    return snap.docs
+      .map((d) => ({ ...(d.data() as FirestoreProductDoc), id: d.id }))
+      .filter((d) => isPromoBannerDoc(d))
+      .map((d) => promoDocToBanner(d))
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export interface SavePromoBannerInput {
+  id: string;
+  title: string;
+  badgeText: string;
+  description: string;
+  discountPercent: number;
+  ctaLabel: string;
+  ctaUrl: string;
+  imageUrl: string;
+  tone: PromoBannerTone;
+  placement: PromoBannerPlacement;
+  couponCode: string;
+  expiresAt: string;
+  active: boolean;
+  sortOrder: number;
+  isNew: boolean;
+}
+
+export async function savePromoBannerAdmin(
+  input: SavePromoBannerInput
+): Promise<void> {
+  const rawId = input.id.startsWith('promo-') ? input.id : `promo-${input.id}`;
+  const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, LIMITS.ID_MAX);
+  if (!ID_PATTERN.test(safeId) || safeId.length < 2) {
+    throw new Error('معرّف الإعلان غير صالح.');
+  }
+
+  const cleanTitle = trimTo(input.title, LIMITS.NAME_MAX);
+  if (cleanTitle.length < 2) {
+    throw new Error('اكتب عنوان الإعلان أو العرض (حرفين على الأقل).');
+  }
+
+  const cleanDesc = trimTo(input.description || cleanTitle, LIMITS.SUMMARY_MAX);
+  const safeDesc = cleanDesc.length >= 4 ? cleanDesc : `${cleanTitle} متاح الآن لفترة محدودة.`;
+
+  const safeTone: PromoBannerTone =
+    input.tone === 'emerald' ||
+    input.tone === 'rose' ||
+    input.tone === 'sky' ||
+    input.tone === 'gold'
+      ? input.tone
+      : 'orange';
+  const safePlacement: PromoBannerPlacement =
+    input.placement === 'hero' || input.placement === 'top' ? input.placement : 'both';
+  const safeUrl = sanitizePromoUrl(input.ctaUrl);
+  const rawImage = (input.imageUrl || '').trim();
+  const safeImage = isSafeImageDataUrl(rawImage)
+    ? rawImage
+    : trimTo(rawImage, LIMITS.IMAGE_URL_MAX);
+
+  const safeDiscount = Math.round(clampNum(Number(input.discountPercent) || 0, 0, 100));
+  const safeCoupon = trimTo((input.couponCode || '').toUpperCase().replace(/\s+/g, ''), 40);
+  const rawExpiry = (input.expiresAt || '').trim();
+  const safeExpiry = /^\d{4}-\d{2}-\d{2}$/.test(rawExpiry) ? rawExpiry : '';
+
+  const payload = {
+    name: cleanTitle,
+    details: trimTo(input.badgeText, LIMITS.DETAILS_MAX),
+    summary: safeDesc,
+    price: safeDiscount,
+    priceLabel: trimTo(input.ctaLabel, LIMITS.PRICE_LABEL_MAX),
+    imageUrl: safeImage,
+    category: PROMO_BANNER_CATEGORY,
+    optionLabels: [safeTone, safeUrl, safePlacement],
+    specs: [safeCoupon, safeExpiry],
+    active: Boolean(input.active),
+    sortOrder: Math.round(clampNum(input.sortOrder, 0, 10000)),
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `products/${safeId}`;
+  try {
+    if (input.isNew) {
+      await setDoc(doc(db, 'products', safeId), {
+        id: safeId,
+        ...payload,
+      });
+    } else {
+      await updateDoc(doc(db, 'products', safeId), payload);
+    }
+    void logAuditEvent(
+      input.isNew ? 'إضافة إعلان/خصم' : 'تعديل إعلان/خصم',
+      safeId,
+      `${payload.name}${safeDiscount > 0 ? ` — خصم ${safeDiscount}%` : ''}`
+    );
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      input.isNew ? OperationType.CREATE : OperationType.UPDATE,
+      path
+    );
+  }
+}
+
+export async function deletePromoBannerAdmin(promoId: string): Promise<void> {
+  const path = `products/${promoId}`;
+  try {
+    await deleteDoc(doc(db, 'products', promoId));
+    void logAuditEvent('حذف إعلان/خصم', promoId, `تم حذف الإعلان (${promoId})`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

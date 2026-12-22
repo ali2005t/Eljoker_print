@@ -535,15 +535,185 @@ export function sanitizeImageUrl(raw: string, fallback: string): string {
   return fallback;
 }
 
+export function parsePriceInput(raw: unknown): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? Math.min(LIMITS.PRICE_MAX, raw) : 0;
+  }
+  if (typeof raw !== 'string') return 0;
+  const cleaned = toLatinDigits(raw)
+    .replace(/[,،\s]/g, '')
+    .replace(/[^\d.]/g, '');
+  if (!cleaned) return 0;
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num >= 0 ? Math.min(LIMITS.PRICE_MAX, num) : 0;
+}
+
+export const OPTION_META_SEP = '||';
+const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+export interface ParsedOptionToken {
+  label: string;
+  colorHex?: string;
+  styleKind?: 'color' | 'style';
+}
+
+export function parseOptionVariantToken(raw: string): ParsedOptionToken {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return { label: '' };
+  if (!trimmed.includes(OPTION_META_SEP)) {
+    return { label: trimmed.slice(0, LIMITS.VARIANT_MAX) };
+  }
+  const parts = trimmed.split(OPTION_META_SEP);
+  const label = (parts[0] || '').trim().slice(0, 80);
+  const maybeColor = (parts[1] || '').trim();
+  const maybeKind = (parts[2] || '').trim().toLowerCase();
+  const colorHex = HEX_COLOR_PATTERN.test(maybeColor) ? maybeColor.toUpperCase() : undefined;
+  const styleKind: 'color' | 'style' | undefined =
+    maybeKind === 'color' || colorHex
+      ? 'color'
+      : maybeKind === 'style'
+        ? 'style'
+        : undefined;
+  return { label, colorHex, styleKind };
+}
+
+export function formatOptionVariantToken(variant: ParsedOptionToken): string {
+  const cleanLabel = variant.label.replace(/\|\|/g, ' ').trim().slice(0, 72);
+  if (!cleanLabel) return '';
+  const safeHex =
+    variant.colorHex && HEX_COLOR_PATTERN.test(variant.colorHex)
+      ? variant.colorHex.toUpperCase()
+      : '';
+  const safeKind = variant.styleKind === 'color' || safeHex ? 'color' : variant.styleKind === 'style' ? 'style' : '';
+  if (!safeHex && !safeKind) return cleanLabel;
+  return `${cleanLabel}${OPTION_META_SEP}${safeHex}${safeKind ? `${OPTION_META_SEP}${safeKind}` : ''}`.slice(
+    0,
+    LIMITS.VARIANT_MAX
+  );
+}
+
 export function buildMergedOptionVariants(
   baseOptions: ProductOptionVariant[],
-  optionLabels: string[]
+  optionLabels: string[],
+  stripBaseImages = false
 ): ProductOptionVariant[] {
-  if (!optionLabels.length) return baseOptions;
-  return optionLabels.slice(0, LIMITS.ARRAY_MAX).map((label) => {
-    const existing = baseOptions.find((o) => o.label === label);
-    return existing ?? { label };
-  });
+  const sanitizeBase = (opt: ProductOptionVariant): ProductOptionVariant => {
+    if (!stripBaseImages) return opt;
+    return {
+      label: opt.label,
+      billboardSubtitle: opt.billboardSubtitle,
+      billboardTheme: opt.billboardTheme,
+      note: opt.note,
+      colorHex: opt.colorHex,
+      styleKind: opt.styleKind,
+    };
+  };
+
+  if (!optionLabels.length) {
+    return baseOptions.map(sanitizeBase);
+  }
+  const result: ProductOptionVariant[] = [];
+  for (const raw of optionLabels.slice(0, LIMITS.ARRAY_MAX)) {
+    const parsed = parseOptionVariantToken(raw);
+    if (!parsed.label) continue;
+    const existing = baseOptions.find((o) => o.label === parsed.label);
+    if (existing) {
+      const merged = sanitizeBase(existing);
+      result.push({
+        ...merged,
+        colorHex: parsed.colorHex ?? merged.colorHex,
+        styleKind: parsed.styleKind ?? merged.styleKind,
+      });
+    } else {
+      result.push({
+        label: parsed.label,
+        colorHex: parsed.colorHex,
+        styleKind: parsed.styleKind,
+      });
+    }
+  }
+  return result;
+}
+
+export const PROMO_BANNER_CATEGORY = '__promo_banner__';
+export type PromoBannerTone = 'orange' | 'emerald' | 'rose' | 'sky' | 'gold';
+export type PromoBannerPlacement = 'hero' | 'top' | 'both';
+
+export interface PromoBannerRecord {
+  id: string;
+  title: string;
+  badgeText: string;
+  description: string;
+  discountPercent: number;
+  ctaLabel: string;
+  ctaUrl: string;
+  imageUrl: string;
+  tone: PromoBannerTone;
+  placement: PromoBannerPlacement;
+  couponCode: string;
+  expiresAt: string;
+  active: boolean;
+  sortOrder: number;
+  updatedAt?: unknown;
+}
+
+export function isPromoBannerDoc(docData: {
+  id?: string;
+  category?: string;
+}): boolean {
+  return docData.category === PROMO_BANNER_CATEGORY;
+}
+
+export function sanitizePromoUrl(raw: string): string {
+  const trimmed = (raw || '').trim().slice(0, 100);
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/')) return trimmed;
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+    return trimmed;
+  }
+  return '';
+}
+
+export function isPromoExpired(expiresAt: string): boolean {
+  const clean = (expiresAt || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return false;
+  const [y, m, d] = clean.split('-').map(Number);
+  const end = new Date(y, m - 1, d, 23, 59, 59, 999);
+  return end.getTime() < Date.now();
+}
+
+export function promoDocToBanner(docData: FirestoreProductDoc): PromoBannerRecord {
+  const rawTone = (docData.optionLabels?.[0] || 'orange').trim();
+  const tone: PromoBannerTone =
+    rawTone === 'emerald' || rawTone === 'rose' || rawTone === 'sky' || rawTone === 'gold'
+      ? rawTone
+      : 'orange';
+  const ctaUrl = sanitizePromoUrl(docData.optionLabels?.[1] || '');
+  const rawPlacement = (docData.optionLabels?.[2] || 'both').trim();
+  const placement: PromoBannerPlacement =
+    rawPlacement === 'hero' || rawPlacement === 'top' ? rawPlacement : 'both';
+
+  const couponCode = (docData.specs?.[0] || '').trim().slice(0, 40);
+  const expiresAt = (docData.specs?.[1] || '').trim().slice(0, 20);
+  const rawDiscount = parsePriceInput(docData.price);
+
+  return {
+    id: docData.id,
+    title: docData.name || '',
+    badgeText: docData.details || '',
+    description: docData.summary || '',
+    discountPercent: Math.min(100, Math.round(rawDiscount)),
+    ctaLabel: docData.priceLabel || '',
+    ctaUrl,
+    imageUrl: docData.imageUrl || '',
+    tone,
+    placement,
+    couponCode,
+    expiresAt,
+    active: Boolean(docData.active),
+    sortOrder: Number(docData.sortOrder) || 1,
+    updatedAt: docData.updatedAt,
+  };
 }
 
 export type IconLookup = LucideIcon;

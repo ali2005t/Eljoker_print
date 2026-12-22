@@ -30,6 +30,7 @@ import {
   fetchAllPaymentMethodsAdmin,
   fetchAllProductCostsAdmin,
   fetchAllProductsAdmin,
+  fetchAllPromosAdmin,
   fetchAllShippingZonesAdmin,
   fetchBootstrapOwnerEnabled,
   subscribeDevMessage,
@@ -56,6 +57,7 @@ import {
   type OrderRecord,
   type OrderStatus,
   type PaymentMethodRecord,
+  type PromoBannerRecord,
   type ShippingZoneRecord,
 } from '../types/store';
 import { BrandLogo } from './BrandLogo';
@@ -66,11 +68,13 @@ import { AdminOrdersTab } from './admin/AdminOrdersTab';
 import { AdminPaymentsTab } from './admin/AdminPaymentsTab';
 import { AdminProductsTab } from './admin/AdminProductsTab';
 import { AdminProfitsTab } from './admin/AdminProfitsTab';
+import { AdminPromosTab } from './admin/AdminPromosTab';
 import { AdminShippingTab } from './admin/AdminShippingTab';
 
 export type AdminTab =
   | 'orders'
   | 'products'
+  | 'promos'
   | 'shipping'
   | 'profits'
   | 'settings';
@@ -101,8 +105,15 @@ const NAV_ITEMS: Array<{
     key: 'products',
     label: 'المنتجات والأسعار',
     mobileLabel: 'المنتجات',
-    description: 'أضف منتجات جديدة وعدّل الأسعار وسعر التكلفة السري وارفع الصور.',
+    description: 'أضف منتجات جديدة وعدّل الأسعار والألوان والستايلات وارفع الصور.',
     icon: Package,
+  },
+  {
+    key: 'promos',
+    label: 'الإعلانات والعروض',
+    mobileLabel: 'العروض',
+    description: 'أضف بانرات خصومات وإعلانات وكوبونات تظهر مباشرة للعملاء في المتجر.',
+    icon: Megaphone,
   },
   {
     key: 'shipping',
@@ -166,6 +177,9 @@ export function AdminDashboard({
   const [adminProducts, setAdminProducts] = useState<FirestoreProductDoc[]>([]);
   const [productCosts, setProductCosts] = useState<Record<string, number>>({});
   const [productsLoading, setProductsLoading] = useState(false);
+
+  const [adminPromos, setAdminPromos] = useState<PromoBannerRecord[]>([]);
+  const [promosLoading, setPromosLoading] = useState(false);
 
   const [shippingZones, setShippingZones] = useState<ShippingZoneRecord[]>([]);
   const [shippingLoading, setShippingLoading] = useState(false);
@@ -383,6 +397,23 @@ export function AdminDashboard({
     }
   }, [isAdmin, notify, refreshCatalog]);
 
+  const loadPromos = useCallback(async () => {
+    if (!isAdmin) return;
+    setPromosLoading(true);
+    try {
+      const list = await fetchAllPromosAdmin();
+      setAdminPromos(list);
+      await refreshCatalog();
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : 'تعذّر تحميل الإعلانات والعروض.',
+        true
+      );
+    } finally {
+      setPromosLoading(false);
+    }
+  }, [isAdmin, notify, refreshCatalog]);
+
   const loadShippingZones = useCallback(async () => {
     if (!isAdmin) return;
     setShippingLoading(true);
@@ -493,14 +524,15 @@ export function AdminDashboard({
     return unsub;
   }, [authReady, isAdmin, user, onTabChange]);
 
-  // Load products, costs, shipping zones, payment methods, and admins once when admin signs in
+  // Load products, promos, costs, shipping zones, payment methods, and admins once when admin signs in
   useEffect(() => {
     if (!authReady || !isAdmin || !user) return;
     loadProducts();
+    loadPromos();
     loadShippingZones();
     loadPayments();
     loadAdmins();
-  }, [authReady, isAdmin, user, loadProducts, loadShippingZones, loadPayments, loadAdmins]);
+  }, [authReady, isAdmin, user, loadProducts, loadPromos, loadShippingZones, loadPayments, loadAdmins]);
 
   // Automatically backfill missing public tracking records for older orders
   useEffect(() => {
@@ -518,6 +550,7 @@ export function AdminDashboard({
     try {
       await Promise.all([
         loadProducts(),
+        loadPromos(),
         loadShippingZones(),
         loadPayments(),
         loadAdmins(),
@@ -604,6 +637,7 @@ export function AdminDashboard({
   const getTabCount = (key: AdminTab): number | null => {
     if (key === 'orders') return newOrdersCount > 0 ? newOrdersCount : null;
     if (key === 'products') return adminProducts.length > 0 ? adminProducts.length : null;
+    if (key === 'promos') return adminPromos.filter((p) => p.active).length > 0 ? adminPromos.filter((p) => p.active).length : null;
     if (key === 'shipping') return shippingZones.length > 0 ? shippingZones.length : null;
     return null;
   };
@@ -613,7 +647,9 @@ export function AdminDashboard({
       ? 'grid-cols-3'
       : visibleNavItems.length === 4
         ? 'grid-cols-4'
-        : 'grid-cols-5';
+        : visibleNavItems.length === 5
+          ? 'grid-cols-5'
+          : 'grid-cols-6';
 
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white flex">
@@ -1057,12 +1093,29 @@ export function AdminDashboard({
           )}
 
           {effectiveTab === 'products' && (
-            <AdminProductsTab
+            <div className="space-y-4">
+              {siteConfig.showPrices === false && (
+                <div className="p-3.5 rounded-xl bg-amber-500/12 border border-amber-500/35 text-xs sm:text-sm font-bold text-amber-200">
+                  تنبيه: إظهار الأسعار في المتجر معطّل حاليًا من إعدادات المطور، لذلك لن تظهر أسعار المنتجات للزوار حتى يتم تفعيلها.
+                </div>
+              )}
+              <AdminProductsTab
+                products={adminProducts}
+                productCosts={productCosts}
+                loading={productsLoading}
+                onReload={loadProducts}
+                onCostSaved={handleCostSaved}
+                onNotify={notify}
+              />
+            </div>
+          )}
+
+          {effectiveTab === 'promos' && (
+            <AdminPromosTab
+              promos={adminPromos}
               products={adminProducts}
-              productCosts={productCosts}
-              loading={productsLoading}
-              onReload={loadProducts}
-              onCostSaved={handleCostSaved}
+              loading={promosLoading}
+              onReload={loadPromos}
               onNotify={notify}
             />
           )}
@@ -1175,7 +1228,7 @@ export function AdminDashboard({
                     </span>
                   )}
                 </span>
-                <span className="text-[11px] font-bold leading-none whitespace-nowrap">
+                <span className="text-[10px] sm:text-[11px] font-bold leading-none whitespace-nowrap">
                   {item.mobileLabel}
                 </span>
               </button>
