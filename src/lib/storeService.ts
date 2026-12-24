@@ -553,8 +553,8 @@ export async function migrateLegacyOrderImagesToR2Admin(
   const snapshot = await getDocs(collection(db, 'orders'));
   const candidates = snapshot.docs.filter((item) => {
     const data = item.data();
-    return (typeof data.designImageData === 'string' && data.designImageData.startsWith('data:image/')) ||
-      (typeof data.paymentReceiptData === 'string' && data.paymentReceiptData.startsWith('data:image/'));
+    return (typeof data.designImageData === 'string' && data.designImageData.startsWith('data:image/') && !data.designImageKey) ||
+      (typeof data.paymentReceiptData === 'string' && data.paymentReceiptData.startsWith('data:image/') && !data.paymentReceiptKey);
   });
   let migrated = 0;
   let skipped = 0;
@@ -562,23 +562,28 @@ export async function migrateLegacyOrderImagesToR2Admin(
   for (let index = 0; index < candidates.length; index += 1) {
     const item = candidates[index];
     const data = item.data();
-    const patch: Record<string, unknown> = {};
+    let changed = false;
     try {
       if (typeof data.designImageData === 'string' && data.designImageData.startsWith('data:image/') && !data.designImageKey) {
-        patch.designImageKey = await uploadPrivateImageToR2(data.designImageData, 'order-design');
-        patch.designImageData = '';
+        const key = await uploadPrivateImageToR2(data.designImageData, 'order-design');
+        await updateDoc(doc(db, 'orders', item.id), {
+          designImageKey: key,
+          designImageData: '',
+          updatedAt: serverTimestamp(),
+        });
+        changed = true;
       }
       if (typeof data.paymentReceiptData === 'string' && data.paymentReceiptData.startsWith('data:image/') && !data.paymentReceiptKey) {
-        patch.paymentReceiptKey = await uploadPrivateImageToR2(data.paymentReceiptData, 'order-receipt');
-        patch.paymentReceiptData = '';
+        const key = await uploadPrivateImageToR2(data.paymentReceiptData, 'order-receipt');
+        await updateDoc(doc(db, 'orders', item.id), {
+          paymentReceiptKey: key,
+          paymentReceiptData: '',
+          updatedAt: serverTimestamp(),
+        });
+        changed = true;
       }
-      if (Object.keys(patch).length) {
-        patch.updatedAt = serverTimestamp();
-        await updateDoc(doc(db, 'orders', item.id), patch);
-        migrated += 1;
-      } else {
-        skipped += 1;
-      }
+      if (changed) migrated += 1;
+      else skipped += 1;
     } catch (error) {
       failed += 1;
       console.error('Order attachment migration failed:', item.id, error);
