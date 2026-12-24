@@ -22,6 +22,7 @@ import {
   updateOrderAdmin,
   verifyReceiptWithAi,
   getPrivateOrderImageUrl,
+  getPrivateOrderImageDataUrl,
 } from '../../lib/storeService';
 import {
   LIMITS,
@@ -278,8 +279,11 @@ export function AdminOrdersTab({
       const expectedAmount =
         Number(draft.estimatedTotal) || Number(order.estimatedTotal) || 0;
 
+      const receiptDataUrl = order.paymentReceiptKey
+        ? await getPrivateOrderImageDataUrl(order.paymentReceiptKey)
+        : imageDataUrl;
       const result = await verifyReceiptWithAi({
-        imageDataUrl,
+        imageDataUrl: receiptDataUrl,
         orderCode: order.orderCode,
         paymentMethodName: order.paymentMethodName,
         expectedAccount: matchedMethod?.accountDetails ?? '',
