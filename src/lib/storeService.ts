@@ -510,6 +510,39 @@ async function uploadPrivateImageToR2(raw: string, purpose: 'order-design' | 'or
   return result.key;
 }
 
+export async function migrateLegacyStoreImagesToR2Admin(
+  onProgress?: (done: number, total: number, itemName: string) => void
+): Promise<{ migrated: number; skipped: number; failed: number }> {
+  if (!auth.currentUser?.emailVerified) throw new Error('يجب تسجيل الدخول ببريد إدارة موثّق.');
+  const snapshot = await getDocs(collection(db, 'products'));
+  const candidates = snapshot.docs.filter((item) => {
+    const image = item.data().imageUrl;
+    return typeof image === 'string' && image.startsWith('data:image/');
+  });
+  let migrated = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (let index = 0; index < candidates.length; index += 1) {
+    const item = candidates[index];
+    const data = item.data();
+    try {
+      const purpose = data.category === PROMO_BANNER_CATEGORY
+        ? 'banner'
+        : data.category === SITE_CONTENT_CATEGORY
+          ? 'section'
+          : 'product';
+      const url = await uploadImageToR2(String(data.imageUrl), purpose);
+      await updateDoc(doc(db, 'products', item.id), { imageUrl: url, updatedAt: serverTimestamp() });
+      migrated += 1;
+    } catch (error) {
+      failed += 1;
+      console.error('Store image migration failed:', item.id, error);
+    }
+    onProgress?.(index + 1, candidates.length, String(data.name || item.id));
+  }
+  return { migrated, skipped, failed };
+}
+
 export async function migrateLegacyOrderImagesToR2Admin(
   onProgress?: (done: number, total: number, orderCode: string) => void
 ): Promise<{ migrated: number; skipped: number; failed: number }> {
