@@ -468,6 +468,20 @@ async function uploadImageToR2(raw: string, purpose: 'product' | 'banner' | 'sec
   return result.url;
 }
 
+export async function getPrivateOrderImageDataUrl(key: string): Promise<string> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error('يرجى تسجيل الدخول بحساب الإدارة.');
+  const token = await currentUser.getIdToken();
+  const response = await fetch('/api/r2/read-data', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ key }),
+  });
+  const result = await response.json().catch(() => ({})) as { dataUrl?: string; error?: string };
+  if (!response.ok || !result.dataUrl) throw new Error(result.error || 'تعذّر قراءة مرفق الطلب.');
+  return result.dataUrl;
+}
+
 export async function getPrivateOrderImageUrl(key: string): Promise<string> {
   const currentUser = auth.currentUser;
   if (!currentUser) throw new Error('يرجى تسجيل الدخول بحساب الإدارة.');
