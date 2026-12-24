@@ -20,25 +20,36 @@ import {
   bundledToStorefront,
   checkIsAdminUser,
   checkIsDeveloperUser,
+  fetchPublicAdminMaintenance,
+  fetchPublicBrandOverride,
+  fetchPublicCatalogBundle,
+  fetchPublicCategories,
+  fetchPublicHeroContent,
   fetchPublicPaymentMethods,
-  fetchPublicProducts,
-  fetchPublicPromos,
   fetchPublicShippingZones,
-  subscribePublicPaymentMethods,
-  subscribePublicProducts,
-  subscribePublicPromos,
-  subscribePublicShippingZones,
+  fetchPublicStoreSections,
+  subscribePublicAdminMaintenance,
   subscribePublicSiteConfig,
 } from '../lib/storeService';
 import { auth, googleProvider, testConnection } from '../lib/firebase';
 import {
+  DEFAULT_ADMIN_MAINTENANCE,
+  DEFAULT_BRAND_OVERRIDE,
+  DEFAULT_HERO_CONTENT,
   DEFAULT_PAYMENT_METHODS,
   DEFAULT_SHIPPING_ZONES,
   DEFAULT_SITE_CONFIG,
+  DEFAULT_STORE_SECTIONS,
+  type AdminMaintenanceRecord,
+  type BrandOverrideRecord,
+  type CustomerReviewRecord,
+  type HeroContentRecord,
   type PaymentMethodRecord,
   type PromoBannerRecord,
   type ShippingZoneRecord,
   type SiteConfig,
+  type StoreSectionKey,
+  type StoreSectionRecord,
   type StorefrontProduct,
 } from '../types/store';
 
@@ -84,7 +95,13 @@ function mapFirebaseAuthError(err: unknown): string | null {
 
 interface StoreContextValue {
   products: StorefrontProduct[];
+  categories: string[];
+  reviews: CustomerReviewRecord[];
   promoBanners: PromoBannerRecord[];
+  heroContent: HeroContentRecord;
+  adminMaintenance: AdminMaintenanceRecord;
+  brandOverride: BrandOverrideRecord;
+  storeSections: Record<StoreSectionKey, StoreSectionRecord>;
   paymentMethods: PaymentMethodRecord[];
   shippingZones: ShippingZoneRecord[];
   siteConfig: SiteConfig;
@@ -110,19 +127,86 @@ interface StoreContextValue {
 
 const StoreContext = createContext<StoreContextValue | null>(null);
 
+const CATALOG_CACHE_KEY = 'eljoker_public_catalog_cache_v1';
+const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+interface CachedPublicCatalog {
+  ts: number;
+  products: StorefrontProduct[];
+  categories: string[];
+  reviews: CustomerReviewRecord[];
+  promoBanners: PromoBannerRecord[];
+  paymentMethods: PaymentMethodRecord[];
+  shippingZones: ShippingZoneRecord[];
+  heroContent: HeroContentRecord;
+  brandOverride: BrandOverrideRecord;
+  storeSections: Record<StoreSectionKey, StoreSectionRecord>;
+}
+
+function readCatalogCache(): CachedPublicCatalog | null {
+  try {
+    const raw = window.localStorage.getItem(CATALOG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedPublicCatalog>;
+    if (!parsed || typeof parsed.ts !== 'number' || !Array.isArray(parsed.products)) {
+      return null;
+    }
+    return parsed as CachedPublicCatalog;
+  } catch {
+    return null;
+  }
+}
+
+function writeCatalogCache(data: Omit<CachedPublicCatalog, 'ts'>): void {
+  try {
+    const payload: CachedPublicCatalog = { ts: Date.now(), ...data };
+    window.localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore browser storage quota limits (e.g. if product docs contain large base64 images)
+  }
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [products, setProducts] = useState<StorefrontProduct[]>(() =>
-    PRODUCTS.map((p, i) => bundledToStorefront(p, i))
+  const [initialCache] = useState<CachedPublicCatalog | null>(() =>
+    typeof window !== 'undefined' ? readCatalogCache() : null
   );
-  const [promoBanners, setPromoBanners] = useState<PromoBannerRecord[]>([]);
-  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodRecord[]>(
-    () => DEFAULT_PAYMENT_METHODS.filter((m) => m.active)
+
+  const [products, setProducts] = useState<StorefrontProduct[]>(() =>
+    initialCache?.products?.length
+      ? initialCache.products
+      : PRODUCTS.map((p, i) => bundledToStorefront(p, i))
+  );
+  const [categories, setCategories] = useState<string[]>(
+    () => initialCache?.categories ?? []
+  );
+  const [reviews, setReviews] = useState<CustomerReviewRecord[]>(
+    () => initialCache?.reviews ?? []
+  );
+  const [promoBanners, setPromoBanners] = useState<PromoBannerRecord[]>(
+    () => initialCache?.promoBanners ?? []
+  );
+  const [heroContent, setHeroContent] = useState<HeroContentRecord>(
+    () => initialCache?.heroContent ?? DEFAULT_HERO_CONTENT
+  );
+  const [adminMaintenance, setAdminMaintenance] = useState<AdminMaintenanceRecord>(DEFAULT_ADMIN_MAINTENANCE);
+  const [brandOverride, setBrandOverride] = useState<BrandOverrideRecord>(
+    () => initialCache?.brandOverride ?? DEFAULT_BRAND_OVERRIDE
+  );
+  const [storeSections, setStoreSections] = useState<Record<StoreSectionKey, StoreSectionRecord>>(
+    () => initialCache?.storeSections ?? DEFAULT_STORE_SECTIONS
+  );
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodRecord[]>(() =>
+    initialCache?.paymentMethods?.length
+      ? initialCache.paymentMethods
+      : DEFAULT_PAYMENT_METHODS.filter((m) => m.active)
   );
   const [shippingZones, setShippingZones] = useState<ShippingZoneRecord[]>(() =>
-    DEFAULT_SHIPPING_ZONES.filter((z) => z.active)
+    initialCache?.shippingZones?.length
+      ? initialCache.shippingZones
+      : DEFAULT_SHIPPING_ZONES.filter((z) => z.active)
   );
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(DEFAULT_SITE_CONFIG);
-  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(() => !initialCache);
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -140,16 +224,47 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const refreshCatalog = useCallback(async () => {
     setCatalogLoading(true);
     try {
-      const [liveProducts, livePromos, livePayments, liveZones] = await Promise.all([
-        fetchPublicProducts(),
-        fetchPublicPromos(),
+      const [
+        catalogBundle,
+        liveCategories,
+        livePayments,
+        liveZones,
+        liveHero,
+        liveMaint,
+        liveBrand,
+        liveSections,
+      ] = await Promise.all([
+        fetchPublicCatalogBundle(),
+        fetchPublicCategories(),
         fetchPublicPaymentMethods(),
         fetchPublicShippingZones(),
+        fetchPublicHeroContent(),
+        fetchPublicAdminMaintenance(),
+        fetchPublicBrandOverride(),
+        fetchPublicStoreSections(),
       ]);
-      setProducts(liveProducts);
-      setPromoBanners(livePromos);
+      setProducts(catalogBundle.products);
+      setCategories(liveCategories);
+      setReviews(catalogBundle.reviews);
+      setPromoBanners(catalogBundle.promos);
       setPaymentMethods(livePayments);
       setShippingZones(liveZones);
+      setHeroContent(liveHero);
+      setAdminMaintenance(liveMaint);
+      setBrandOverride(liveBrand);
+      setStoreSections(liveSections);
+
+      writeCatalogCache({
+        products: catalogBundle.products,
+        categories: liveCategories,
+        reviews: catalogBundle.reviews,
+        promoBanners: catalogBundle.promos,
+        paymentMethods: livePayments,
+        shippingZones: liveZones,
+        heroContent: liveHero,
+        brandOverride: liveBrand,
+        storeSections: liveSections,
+      });
     } finally {
       setCatalogLoading(false);
     }
@@ -157,47 +272,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     testConnection();
-    let productsReady = false;
-    let paymentsReady = false;
 
-    const markReady = () => {
-      if (productsReady && paymentsReady) {
-        setCatalogLoading(false);
-      }
-    };
+    // Only fetch the public catalog once when cache is missing or expired (> 5 min).
+    // This dramatically reduces Firestore Enterprise daily read units on repeat visits/refreshes.
+    const cached = readCatalogCache();
+    const isCacheFresh = cached !== null && Date.now() - cached.ts < CATALOG_CACHE_TTL_MS;
+    if (!isCacheFresh) {
+      void refreshCatalog();
+    } else {
+      setCatalogLoading(false);
+    }
 
-    const unsubProducts = subscribePublicProducts((list) => {
-      setProducts(list);
-      productsReady = true;
-      markReady();
-    });
-
-    const unsubPromos = subscribePublicPromos((list) => {
-      setPromoBanners(list);
-    });
-
-    const unsubPayments = subscribePublicPaymentMethods((list) => {
-      setPaymentMethods(list);
-      paymentsReady = true;
-      markReady();
-    });
-
-    const unsubShipping = subscribePublicShippingZones((list) => {
-      setShippingZones(list);
-    });
-
+    // Keep only 2 tiny single-doc listeners live so maintenance mode & subscription lock apply immediately.
     const unsubSiteConfig = subscribePublicSiteConfig((cfg) => {
       setSiteConfig(cfg);
     });
+    const unsubAdminMaint = subscribePublicAdminMaintenance((maint) => {
+      setAdminMaintenance(maint);
+    });
 
     return () => {
-      unsubProducts();
-      unsubPromos();
-      unsubPayments();
-      unsubShipping();
       unsubSiteConfig();
+      unsubAdminMaint();
     };
-  }, []);
+  }, [refreshCatalog]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
@@ -425,14 +523,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setIsDeveloper(false);
   }, [clearAuthMessages]);
 
+  const effectiveSiteConfig: SiteConfig = {
+    ...siteConfig,
+    brandName:
+      brandOverride.brandName.trim() ||
+      siteConfig.brandName ||
+      DEFAULT_SITE_CONFIG.brandName,
+  };
+
   return (
     <StoreContext.Provider
       value={{
         products,
+        categories,
+        reviews,
         promoBanners,
+        heroContent,
+        adminMaintenance,
+        brandOverride,
+        storeSections,
         paymentMethods,
         shippingZones,
-        siteConfig,
+        siteConfig: effectiveSiteConfig,
         catalogLoading,
         refreshCatalog,
         authReady,

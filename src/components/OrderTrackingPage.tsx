@@ -1,47 +1,30 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
-  CheckCircle2,
-  ClipboardCheck,
-  Clock,
   Hash,
   Loader2,
   Package,
   Phone,
-  Printer,
   Search,
-  Truck,
-  XCircle,
 } from 'lucide-react';
-import { buildWhatsAppUrl } from '../data/catalog';
+import { useStore } from '../context/StoreContext';
 import { trackOrderByCode, trackOrdersByPhone } from '../lib/storeService';
 import {
   ORDER_STATUS_META,
   PAYMENT_STATUS_META,
+  buildDynamicWhatsAppUrl,
   formatEgp,
   sanitizeOrderCodeInput,
   toLatinDigits,
-  type OrderStatus,
   type OrderTrackingRecord,
 } from '../types/store';
+import { OrderDeliveryTimeline } from './OrderDeliveryTimeline';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface OrderTrackingPageProps {
   initialCode?: string;
   onBackHome: (sectionId?: string) => void;
 }
-
-const PROGRESS_STEPS: Array<{
-  key: Exclude<OrderStatus, 'cancelled'>;
-  label: string;
-  icon: typeof Clock;
-}> = [
-  { key: 'new', label: 'طلب جديد', icon: Clock },
-  { key: 'reviewing', label: 'قيد المراجعة', icon: ClipboardCheck },
-  { key: 'in_production', label: 'جاري التنفيذ', icon: Printer },
-  { key: 'shipped', label: 'تم الشحن', icon: Truck },
-  { key: 'completed', label: 'تم التسليم', icon: CheckCircle2 },
-];
 
 function formatTrackingDate(value: OrderTrackingRecord['updatedAt']): string {
   if (!value) return 'الآن';
@@ -66,6 +49,7 @@ export function OrderTrackingPage({
   initialCode = '',
   onBackHome,
 }: OrderTrackingPageProps) {
+  const { siteConfig } = useStore();
   const [mode, setMode] = useState<'code' | 'phone'>('code');
   const [queryText, setQueryText] = useState(initialCode);
   const [loading, setLoading] = useState(false);
@@ -273,7 +257,8 @@ export function OrderTrackingPage({
             </p>
             <div className="pt-2">
               <a
-                href={buildWhatsAppUrl(
+                href={buildDynamicWhatsAppUrl(
+                  siteConfig.whatsappLocal,
                   `السلام عليكم، أريد الاستفسار عن حالة طلبي: ${queryText}`
                 )}
                 target="_blank"
@@ -292,10 +277,6 @@ export function OrderTrackingPage({
             {results.map((order) => {
               const statusMeta = ORDER_STATUS_META[order.status];
               const payMeta = PAYMENT_STATUS_META[order.paymentStatus];
-              const isCancelled = order.status === 'cancelled';
-              const activeStepIndex = PROGRESS_STEPS.findIndex(
-                (s) => s.key === order.status
-              );
 
               return (
                 <div
@@ -331,49 +312,8 @@ export function OrderTrackingPage({
                     </div>
                   </div>
 
-                  {/* Visual Stepper */}
-                  {isCancelled ? (
-                    <div className="p-4 rounded-xl bg-rose-500/12 border border-rose-500/35 flex items-center gap-3 text-rose-200">
-                      <XCircle className="w-5 h-5 shrink-0" />
-                      <p className="text-sm font-bold">
-                        تم إلغاء هذا الطلب. للاستفسار يمكنك التواصل معنا على
-                        واتساب.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                      {PROGRESS_STEPS.map((step, idx) => {
-                        const StepIcon = step.icon;
-                        const completed = idx <= activeStepIndex;
-                        const current = idx === activeStepIndex;
-                        return (
-                          <div
-                            key={step.key}
-                            className={`rounded-xl p-3 border text-center flex flex-col items-center gap-2 transition-colors ${
-                              current
-                                ? 'bg-[#FF6A13]/15 border-[#FF6A13] text-white'
-                                : completed
-                                  ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
-                                  : 'bg-[#0B0B0D] border-white/[0.08] text-white/40'
-                            }`}
-                          >
-                            <StepIcon
-                              className={`w-5 h-5 ${
-                                current
-                                  ? 'text-[#FF6A13]'
-                                  : completed
-                                    ? 'text-emerald-400'
-                                    : 'text-white/30'
-                              }`}
-                            />
-                            <span className="text-[11px] sm:text-xs font-bold">
-                              {step.label}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  {/* Animated Cartoon Delivery Timeline */}
+                  <OrderDeliveryTimeline status={order.status} />
 
                   {/* Order Summary */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 text-sm">
@@ -411,12 +351,18 @@ export function OrderTrackingPage({
                           ? formatEgp(order.estimatedTotal)
                           : 'يُحدد بعد المراجعة'}
                       </p>
+                      {typeof order.shippingFee === 'number' && order.shippingFee > 0 && (
+                        <p className="text-[11px] text-white/45 mt-0.5 tabular-nums">
+                          شامل شحن {formatEgp(order.shippingFee)}
+                        </p>
+                      )}
                     </div>
                   </div>
 
                   <div className="flex justify-end">
                     <a
-                      href={buildWhatsAppUrl(
+                      href={buildDynamicWhatsAppUrl(
+                        siteConfig.whatsappLocal,
                         `السلام عليكم، أستفسر عن حالة طلبي رقم: ${order.orderCode} (${order.productName})`
                       )}
                       target="_blank"

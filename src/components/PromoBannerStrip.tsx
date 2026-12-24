@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  LAST_COUPON_STORAGE_KEY,
   isPromoExpired,
   sanitizePromoUrl,
   type PromoBannerRecord,
@@ -114,6 +115,11 @@ export function PromoBannerCard({
 
   const handleCopyCoupon = async () => {
     if (!banner.couponCode) return;
+    try {
+      window.sessionStorage.setItem(LAST_COUPON_STORAGE_KEY, banner.couponCode);
+    } catch {
+      // Ignore storage failures
+    }
     try {
       await navigator.clipboard.writeText(banner.couponCode);
       setCopied(true);
@@ -279,6 +285,11 @@ export function PromoBannerStrip({
 
     const handleCopy = async () => {
       if (!primary.couponCode) return;
+      try {
+        window.sessionStorage.setItem(LAST_COUPON_STORAGE_KEY, primary.couponCode);
+      } catch {
+        // ignore storage failures
+      }
       try {
         await navigator.clipboard.writeText(primary.couponCode);
         setCopiedId(primary.id);

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import { NAV_LINKS } from '../data/catalog';
 import { useStore } from '../context/StoreContext';
-import { buildDynamicWhatsAppUrl } from '../types/store';
+import { buildDynamicWhatsAppUrl, splitBrandName } from '../types/store';
 import { BrandLogo } from './BrandLogo';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
@@ -130,7 +130,15 @@ export function Header({
               scrolled ? 'text-[18px] sm:text-[20px]' : 'text-[20px] sm:text-[22px]'
             }`}
           >
-            الجوكر <span className="text-[#FF6A13]">برنت</span>
+            {(() => {
+              const { first, accent } = splitBrandName(siteConfig.brandName);
+              return (
+                <>
+                  {first && <>{first} </>}
+                  <span className="text-[#FF6A13]">{accent}</span>
+                </>
+              );
+            })()}
           </span>
         </a>
 

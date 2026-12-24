@@ -128,6 +128,28 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function formatFriendlyFirestoreError(
+  raw: string,
+  fallback = 'حدث خطأ أثناء الاتصال بقاعدة البيانات.'
+): string {
+  if (!raw) return fallback;
+  if (
+    raw.includes('Quota limit exceeded') ||
+    raw.includes('Quota exceeded') ||
+    raw.includes('Free daily read units') ||
+    raw.includes('Free daily write units')
+  ) {
+    return 'تم استهلاك الحد اليومي المجاني لقراءات قاعدة البيانات (Firestore). سيعود للعمل تلقائيًا عند التصفير اليومي (حوالي 10 صباحًا بتوقيت القاهرة) أو بعد ترقية القاعدة من Firebase Console.';
+  }
+  if (raw.includes('Missing or insufficient permissions') || raw.includes('permission-denied')) {
+    return 'ليس لديك صلاحية تنفيذ هذا الإجراء حاليًا.';
+  }
+  if (raw.trim().startsWith('{') && raw.includes('"error"')) {
+    return fallback;
+  }
+  return raw;
+}
+
 let connectionTested = false;
 
 export async function testConnection(): Promise<void> {

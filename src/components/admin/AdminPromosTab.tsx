@@ -1,11 +1,17 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  CalendarClock,
+  Check,
+  Copy,
   Eye,
   EyeOff,
   Loader2,
   Megaphone,
   Pencil,
+  Percent,
   Plus,
+  Tag,
+  Ticket,
   Trash2,
   Upload,
   X,
@@ -19,6 +25,7 @@ import {
   LIMITS,
   isPromoExpired,
   isSafeImageDataUrl,
+  normalizeCouponCode,
   slugifyProductId,
   type FirestoreProductDoc,
   type PromoBannerPlacement,
@@ -47,6 +54,7 @@ const PLACEMENT_OPTIONS: Array<{ key: PromoBannerPlacement; label: string }> = [
   { key: 'both', label: 'شريط علوي + بانر عريض في الصفحة' },
   { key: 'hero', label: 'بانر عريض فقط فوق المنتجات' },
   { key: 'top', label: 'شريط علوي رفيع فقط' },
+  { key: 'none', label: 'كود خصم فقط (بدون أي بانر على الموقع)' },
 ];
 
 interface PromoFormState {
@@ -67,6 +75,16 @@ interface PromoFormState {
   sortOrder: string;
 }
 
+interface QuickCouponFormState {
+  isNew: boolean;
+  id: string;
+  couponCode: string;
+  discountPercent: string;
+  expiresAt: string;
+  note: string;
+  active: boolean;
+}
+
 const EMPTY_FORM: PromoFormState = {
   isNew: true,
   id: '',
@@ -85,6 +103,16 @@ const EMPTY_FORM: PromoFormState = {
   sortOrder: '1',
 };
 
+const EMPTY_COUPON: QuickCouponFormState = {
+  isNew: true,
+  id: '',
+  couponCode: '',
+  discountPercent: '15',
+  expiresAt: '',
+  note: '',
+  active: true,
+};
+
 export function AdminPromosTab({
   promos,
   products,
@@ -92,28 +120,69 @@ export function AdminPromosTab({
   onReload,
   onNotify,
 }: AdminPromosTabProps) {
+  const [couponForm, setCouponForm] = useState<QuickCouponFormState | null>(null);
+  const [savingCoupon, setSavingCoupon] = useState(false);
+
   const [form, setForm] = useState<PromoFormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [togglingId, setTogglingId] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [deletingId, setDeletingId] = useState('');
+  const [copiedId, setCopiedId] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
+  const couponFormRef = useRef<HTMLFormElement | null>(null);
 
-  const openNew = () => {
+  const standaloneCoupons = useMemo(
+    () => promos.filter((p) => p.placement === 'none'),
+    [promos]
+  );
+
+  const visualBanners = useMemo(
+    () => promos.filter((p) => p.placement !== 'none'),
+    [promos]
+  );
+
+  const openNewCoupon = () => {
+    setForm(null);
+    setCouponForm({ ...EMPTY_COUPON });
+    window.setTimeout(() => {
+      couponFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  const openEditCoupon = (item: PromoBannerRecord) => {
+    setForm(null);
+    setCouponForm({
+      isNew: false,
+      id: item.id,
+      couponCode: item.couponCode,
+      discountPercent: String(item.discountPercent || 0),
+      expiresAt: item.expiresAt,
+      note: item.description === `خصم ${item.discountPercent}% عند إدخال الكود ${item.couponCode} في صفحة المنتج` ? '' : item.description,
+      active: item.active,
+    });
+    window.setTimeout(() => {
+      couponFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  const openNewBanner = () => {
+    setCouponForm(null);
     setForm({
       ...EMPTY_FORM,
       ctaUrl: '/',
-      sortOrder: String(promos.length + 1),
+      sortOrder: String(visualBanners.length + 1),
     });
     window.setTimeout(() => {
       formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
   };
 
-  const openEdit = (item: PromoBannerRecord) => {
+  const openEditBanner = (item: PromoBannerRecord) => {
+    setCouponForm(null);
     setForm({
       isNew: false,
       id: item.id,
@@ -136,6 +205,70 @@ export function AdminPromosTab({
     }, 60);
   };
 
+  const handleSaveCoupon = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!couponForm) return;
+    const cleanCode = normalizeCouponCode(couponForm.couponCode);
+    const pct = Math.round(Number(couponForm.discountPercent) || 0);
+
+    if (cleanCode.length < 2) {
+      onNotify('اكتب كود الخصم (حرفين أو أرقام على الأقل) مثل: JOKER15', true);
+      return;
+    }
+    if (pct <= 0 || pct > 100) {
+      onNotify('اكتب نسبة خصم صحيحة بين 1% و 100%.', true);
+      return;
+    }
+
+    const duplicate = promos.find(
+      (p) =>
+        p.id !== couponForm.id &&
+        normalizeCouponCode(p.couponCode) === cleanCode
+    );
+    if (duplicate) {
+      onNotify(`كود الخصم "${cleanCode}" موجود بالفعل، اختر كودًا آخر.`, true);
+      return;
+    }
+
+    const finalId = couponForm.isNew
+      ? slugifyProductId(`coupon-${cleanCode}`, 'coupon')
+      : couponForm.id;
+
+    setSavingCoupon(true);
+    try {
+      await savePromoBannerAdmin({
+        id: finalId,
+        title: `كود خصم ${cleanCode}`,
+        badgeText: 'كود خصم مباشر',
+        description:
+          couponForm.note.trim() ||
+          `خصم ${pct}% عند إدخال الكود ${cleanCode} في صفحة المنتج`,
+        discountPercent: pct,
+        ctaLabel: '',
+        ctaUrl: '',
+        imageUrl: '',
+        tone: 'orange',
+        placement: 'none',
+        couponCode: cleanCode,
+        expiresAt: couponForm.expiresAt.trim(),
+        active: couponForm.active,
+        sortOrder: 99,
+        isNew: couponForm.isNew,
+      });
+      await onReload();
+      setCouponForm(null);
+      onNotify(
+        couponForm.isNew
+          ? `تم إنشاء كود الخصم "${cleanCode}" (${pct}%) — جاهز للاستخدام داخل صفحات المنتجات بدون بانر!`
+          : `تم تحديث كود الخصم "${cleanCode}" (${pct}%)`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذّر حفظ كود الخصم.', true);
+    } finally {
+      setSavingCoupon(false);
+    }
+  };
+
   const handleImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -155,7 +288,7 @@ export function AdminPromosTab({
     }
   };
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmitBanner = async (e: FormEvent) => {
     e.preventDefault();
     if (!form) return;
     const cleanTitle = form.title.trim();
@@ -181,7 +314,7 @@ export function AdminPromosTab({
         imageUrl: form.imageUrl.trim(),
         tone: form.tone,
         placement: form.placement,
-        couponCode: form.couponCode.trim(),
+        couponCode: normalizeCouponCode(form.couponCode),
         expiresAt: form.expiresAt.trim(),
         active: form.active,
         sortOrder: Math.max(0, parseInt(form.sortOrder, 10) || 1),
@@ -212,8 +345,12 @@ export function AdminPromosTab({
       await onReload();
       onNotify(
         !item.active
-          ? `تم إظهار الإعلان "${item.title}"`
-          : `تم إخفاء الإعلان "${item.title}"`
+          ? item.placement === 'none'
+            ? `تم تفعيل الكود "${item.couponCode}"`
+            : `تم إظهار الإعلان "${item.title}"`
+          : item.placement === 'none'
+            ? `تم إيقاف الكود "${item.couponCode}"`
+            : `تم إخفاء الإعلان "${item.title}"`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'تعذّر تحديث الحالة.', true);
@@ -228,11 +365,26 @@ export function AdminPromosTab({
       await deletePromoBannerAdmin(item.id);
       await onReload();
       setConfirmDeleteId('');
-      onNotify(`تم حذف الإعلان "${item.title}"`);
+      onNotify(
+        item.placement === 'none'
+          ? `تم حذف الكود "${item.couponCode}"`
+          : `تم حذف الإعلان "${item.title}"`
+      );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'تعذّر حذف الإعلان.', true);
+      onNotify(err instanceof Error ? err.message : 'تعذّر الحذف.', true);
     } finally {
       setDeletingId('');
+    }
+  };
+
+  const handleCopyCode = async (item: PromoBannerRecord) => {
+    if (!item.couponCode) return;
+    try {
+      await navigator.clipboard.writeText(item.couponCode);
+      setCopiedId(item.id);
+      window.setTimeout(() => setCopiedId(''), 1600);
+    } catch {
+      // Ignore clipboard failures
     }
   };
 
@@ -258,35 +410,190 @@ export function AdminPromosTab({
     : null;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <p className="text-xs sm:text-sm text-white/65">
-            أضف بانرات إعلانات وخصومات وكوبونات تظهر للعملاء مباشرة أعلى المتجر وفوق المنتجات.
+    <div className="space-y-7">
+      {/* Top Action Bar — Two Clear Choices */}
+      <div className="rounded-2xl bg-[#141417] border border-white/[0.08] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h2 className="text-base sm:text-lg font-extrabold text-white flex items-center gap-2">
+            <Ticket className="w-5 h-5 text-[#FF6A13]" />
+            <span>أكواد الخصم والإعلانات</span>
+          </h2>
+          <p className="text-xs sm:text-sm text-white/60 leading-relaxed">
+            اعمل <strong className="text-white/90">كود خصم سريع بدون بانر</strong> يدخله العميل في صفحة المنتج مباشرة، أو أضف بانر إعلاني كامل على الصفحة الرئيسية.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openNew}
-          className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] text-white text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>إضافة إعلان أو خصم جديد</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={openNewCoupon}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] text-white text-xs sm:text-sm font-extrabold transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>كود خصم سريع (بدون بانر)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openNewBanner}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white text-xs sm:text-sm font-bold transition-colors whitespace-nowrap"
+          >
+            <Megaphone className="w-4 h-4 text-[#FF8A3D]" />
+            <span>بانر إعلان / عرض</span>
+          </button>
+        </div>
       </div>
 
+      {/* Quick Standalone Coupon Form (NO Banner Needed!) */}
+      {couponForm && (
+        <form
+          ref={couponFormRef}
+          onSubmit={handleSaveCoupon}
+          className="rounded-2xl bg-[#141417] border border-[#FF6A13]/50 p-5 sm:p-6 space-y-5 scroll-mt-24"
+        >
+          <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#FF6A13]/15 border border-[#FF6A13]/35 flex items-center justify-center">
+                <Ticket className="w-4 h-4 text-[#FF6A13]" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-white">
+                  {couponForm.isNew
+                    ? 'إنشاء كود خصم سريع (بدون بانر)'
+                    : `تعديل الكود: ${couponForm.couponCode}`}
+                </h3>
+                <p className="text-xs text-white/55">
+                  الكود لا يظهر كبانر على الموقع — العميل يكتبه فقط داخل خانة الخصم في صفحة المنتج.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCouponForm(null)}
+              aria-label="إغلاق النموذج"
+              className="w-8 h-8 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center text-white/75"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-white/80 mb-1.5">
+                كود الخصم <span className="text-[#FF6A13]">*</span>
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                required
+                maxLength={40}
+                value={couponForm.couponCode}
+                onChange={(e) =>
+                  setCouponForm({
+                    ...couponForm,
+                    couponCode: e.target.value.toUpperCase().replace(/\s+/g, ''),
+                  })
+                }
+                placeholder="JOKER15"
+                className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm font-extrabold text-white outline-none text-left tracking-widest"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-white/80 mb-1.5">
+                نسبة الخصم (%) <span className="text-[#FF6A13]">*</span>
+              </label>
+              <input
+                type="number"
+                required
+                min={1}
+                max={100}
+                value={couponForm.discountPercent}
+                onChange={(e) =>
+                  setCouponForm({ ...couponForm, discountPercent: e.target.value })
+                }
+                placeholder="15"
+                className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm font-extrabold text-white outline-none tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-white/80 mb-1.5">
+                تاريخ الانتهاء (اختياري)
+              </label>
+              <input
+                type="date"
+                value={couponForm.expiresAt}
+                onChange={(e) =>
+                  setCouponForm({ ...couponForm, expiresAt: e.target.value })
+                }
+                className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-white/80 mb-1.5">
+              ملاحظة قصيرة لتمييز الكود (اختياري — لك فقط أو عند تطبيق الكود)
+            </label>
+            <input
+              type="text"
+              maxLength={140}
+              value={couponForm.note}
+              onChange={(e) =>
+                setCouponForm({ ...couponForm, note: e.target.value })
+              }
+              placeholder="مثال: خصم خاص لعملاء إنستجرام أو طلبات الشركات"
+              className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none text-sm font-bold text-white/85">
+              <input
+                type="checkbox"
+                checked={couponForm.active}
+                onChange={(e) =>
+                  setCouponForm({ ...couponForm, active: e.target.checked })
+                }
+                className="w-4 h-4 accent-[#FF6A13]"
+              />
+              <span>تفعيل الكود فورًا</span>
+            </label>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setCouponForm(null)}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-white/[0.06] text-white/80 text-sm font-bold"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={savingCoupon}
+                className="min-h-[42px] inline-flex items-center gap-2 px-6 py-2 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] text-white text-sm font-extrabold transition-colors"
+              >
+                {savingCoupon && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{couponForm.isNew ? 'حفظ الكود الآن' : 'حفظ التعديل'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* Full Promo Banner Form */}
       {form && previewBanner && (
         <form
           ref={formRef}
-          onSubmit={handleSubmit}
+          onSubmit={handleSubmitBanner}
           className="rounded-2xl bg-[#141417] border border-[#FF6A13]/45 p-5 sm:p-6 space-y-5 scroll-mt-24"
         >
           <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
             <div className="flex items-center gap-2">
               <Megaphone className="w-5 h-5 text-[#FF6A13]" />
               <h3 className="text-base font-extrabold text-white">
-                {form.isNew ? 'إضافة بانر إعلان / خصم جديد' : `تعديل: ${form.title}`}
+                {form.isNew ? 'إضافة بانر إعلان / عرض جديد' : `تعديل: ${form.title}`}
               </h3>
             </div>
             <button
@@ -299,11 +606,12 @@ export function AdminPromosTab({
             </button>
           </div>
 
-          {/* Live Preview */}
-          <div className="space-y-2">
-            <p className="text-xs font-bold text-white/55">معاينة شكل البانر على الموقع:</p>
-            <PromoBannerCard banner={previewBanner} previewMode />
-          </div>
+          {form.placement !== 'none' && (
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-white/55">معاينة شكل البانر على الموقع:</p>
+              <PromoBannerCard banner={previewBanner} previewMode />
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div className="sm:col-span-2">
@@ -394,7 +702,6 @@ export function AdminPromosTab({
             />
           </div>
 
-          {/* Theme + Placement */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="space-y-2">
               <p className="text-xs font-bold text-white/80">لون البانر:</p>
@@ -440,7 +747,6 @@ export function AdminPromosTab({
             </div>
           </div>
 
-          {/* Button + Link + Image */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-bold text-white/80 mb-1.5">
@@ -493,7 +799,6 @@ export function AdminPromosTab({
             </div>
           </div>
 
-          {/* Optional Image Upload */}
           <div className="flex flex-wrap items-center gap-3 p-3.5 rounded-xl bg-[#0B0B0D] border border-white/10">
             <input
               ref={fileInputRef}
@@ -563,127 +868,293 @@ export function AdminPromosTab({
         </form>
       )}
 
-      {/* Existing Banners List */}
       {loading ? (
         <div className="py-12 flex flex-col items-center justify-center gap-3 text-white/60">
           <Loader2 className="w-6 h-6 animate-spin text-[#FF6A13]" />
-          <p className="text-sm font-semibold">جاري تحميل الإعلانات والعروض...</p>
-        </div>
-      ) : promos.length === 0 ? (
-        <div className="py-14 px-6 text-center rounded-2xl bg-[#141417] border border-white/[0.08] space-y-4">
-          <Megaphone className="w-10 h-10 text-[#FF6A13]/80 mx-auto" />
-          <p className="text-base font-extrabold text-white">
-            لا توجد إعلانات أو عروض خصم حاليًا
-          </p>
-          <p className="text-sm text-white/60 max-w-md mx-auto">
-            أضف أول بانر خصم أو إعلان موسمي بكود خصم وصورة ليظهر مباشرة لعملائك في الصفحة الرئيسية.
-          </p>
-          <button
-            type="button"
-            onClick={openNew}
-            className="min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-[#FF6A13] hover:bg-[#E55A0A] text-white text-sm font-bold transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>إضافة أول عرض الآن</span>
-          </button>
+          <p className="text-sm font-semibold">جاري تحميل الأكواد والعروض...</p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {promos.map((item) => {
-            const expired = isPromoExpired(item.expiresAt);
-            return (
-              <div
-                key={item.id}
-                className={`rounded-2xl bg-[#141417] border p-4 space-y-3 ${
-                  item.active && !expired ? 'border-white/12' : 'border-white/5 opacity-75'
-                }`}
-              >
-                <PromoBannerCard banner={item} previewMode />
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-                    <span
-                      className={`px-2.5 py-1 rounded-lg border ${
-                        expired
-                          ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
-                          : item.active
-                            ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                            : 'bg-white/[0.06] border-white/10 text-white/60'
+        <>
+          {/* Section 1: Standalone Quick Discount Codes (No Banner) */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+                <Tag className="w-4 h-4 text-[#FF6A13]" />
+                <span>أكواد الخصم السريعة (بدون بانر)</span>
+                <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-[11px] text-white/60 tabular-nums">
+                  {standaloneCoupons.length}
+                </span>
+              </h3>
+            </div>
+
+            {standaloneCoupons.length === 0 ? (
+              <div className="rounded-2xl bg-[#141417] border border-dashed border-white/12 px-5 py-8 text-center space-y-3">
+                <p className="text-sm font-bold text-white/80">
+                  لسه مفيش أكواد خصم سريعة بدون بانر
+                </p>
+                <p className="text-xs text-white/50 max-w-md mx-auto">
+                  تقدر تعمل كود زي <span dir="ltr" className="text-white/80 font-bold">VIP15</span> بنقرة واحدة ويدخله العميل في صفحة المنتج والخصم يتحسب تلقائي من غير أي بانر على الموقع.
+                </p>
+                <button
+                  type="button"
+                  onClick={openNewCoupon}
+                  className="min-h-[40px] inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#FF6A13]/15 hover:bg-[#FF6A13] border border-[#FF6A13]/40 text-[#FF8A3D] hover:text-white text-xs font-extrabold transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>أنشئ أول كود خصم</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {standaloneCoupons.map((item) => {
+                  const expired = isPromoExpired(item.expiresAt);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rounded-2xl bg-[#141417] border p-4 space-y-3 ${
+                        item.active && !expired ? 'border-[#FF6A13]/30' : 'border-white/5 opacity-70'
                       }`}
                     >
-                      {expired ? 'منتهي الصلاحية' : item.active ? 'ظاهر الآن' : 'مخفي'}
-                    </span>
-                    <span className="text-white/50">
-                      {item.placement === 'both'
-                        ? 'شريط علوي + بانر'
-                        : item.placement === 'hero'
-                          ? 'بانر فقط'
-                          : 'شريط علوي فقط'}
-                    </span>
-                  </div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyCode(item)}
+                            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0B0B0D] border border-dashed border-[#FF6A13]/50 hover:border-[#FF6A13] text-sm font-black text-[#FF8A3D] tracking-widest"
+                            dir="ltr"
+                          >
+                            <span>{item.couponCode}</span>
+                            {copiedId === item.id ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5 text-white/55" />
+                            )}
+                          </button>
+                          <span className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg bg-[#FF6A13] text-white text-xs font-black tabular-nums">
+                            <span>{item.discountPercent}</span>
+                            <Percent className="w-3 h-3" />
+                          </span>
+                        </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(item)}
-                      className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-bold text-white"
-                    >
-                      <Pencil className="w-3.5 h-3.5 text-[#FF6A13]" />
-                      <span>تعديل</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={togglingId === item.id}
-                      onClick={() => handleToggle(item)}
-                      className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0B0B0D] border border-white/10 hover:border-white/25 text-xs font-bold text-white/80"
-                    >
-                      {item.active ? (
-                        <>
-                          <EyeOff className="w-3.5 h-3.5" />
-                          <span>إخفاء</span>
-                        </>
-                      ) : (
-                        <>
-                          <Eye className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>إظهار</span>
-                        </>
-                      )}
-                    </button>
-
-                    {confirmDeleteId === item.id ? (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={deletingId === item.id}
-                          onClick={() => handleDelete(item)}
-                          className="min-h-[32px] px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold"
+                        <span
+                          className={`px-2 py-0.5 rounded-md border text-[11px] font-bold shrink-0 ${
+                            expired
+                              ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                              : item.active
+                                ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                                : 'bg-white/[0.06] border-white/10 text-white/55'
+                          }`}
                         >
-                          تأكيد
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId('')}
-                          className="min-h-[32px] px-2 py-1 rounded-lg bg-white/[0.06] text-white/75 text-[11px] font-bold"
-                        >
-                          إلغاء
-                        </button>
+                          {expired ? 'منتهي' : item.active ? 'شغّال' : 'موقوف'}
+                        </span>
                       </div>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-label={`حذف ${item.title}`}
-                        onClick={() => setConfirmDeleteId(item.id)}
-                        className="w-8 h-8 rounded-lg hover:bg-rose-500/15 text-rose-300/75 hover:text-rose-200 flex items-center justify-center"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
+
+                      {item.description && (
+                        <p className="text-xs text-white/60 leading-relaxed">
+                          {item.description}
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+                        <span className="text-[11px] text-white/45 inline-flex items-center gap-1">
+                          <CalendarClock className="w-3.5 h-3.5" />
+                          <span>
+                            {item.expiresAt ? `ينتهي: ${item.expiresAt}` : 'بدون تاريخ انتهاء'}
+                          </span>
+                        </span>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditCoupon(item)}
+                            className="min-h-[32px] inline-flex items-center gap-1 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-bold text-white"
+                          >
+                            <Pencil className="w-3 h-3 text-[#FF6A13]" />
+                            <span>تعديل</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={togglingId === item.id}
+                            onClick={() => handleToggle(item)}
+                            className="min-h-[32px] inline-flex items-center gap-1 px-2.5 rounded-lg bg-[#0B0B0D] border border-white/10 text-[11px] font-bold text-white/80"
+                          >
+                            {item.active ? (
+                              <>
+                                <EyeOff className="w-3 h-3" />
+                                <span>إيقاف</span>
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="w-3 h-3 text-emerald-400" />
+                                <span>تفعيل</span>
+                              </>
+                            )}
+                          </button>
+
+                          {confirmDeleteId === item.id ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={deletingId === item.id}
+                                onClick={() => handleDelete(item)}
+                                className="min-h-[30px] px-2 rounded-lg bg-rose-600 text-white text-[11px] font-bold"
+                              >
+                                تأكيد
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId('')}
+                                className="min-h-[30px] px-2 rounded-lg bg-white/[0.06] text-white/75 text-[11px] font-bold"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`حذف ${item.couponCode}`}
+                              onClick={() => setConfirmDeleteId(item.id)}
+                              className="w-8 h-8 rounded-lg hover:bg-rose-500/15 text-rose-300/75 hover:text-rose-200 flex items-center justify-center"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            );
-          })}
-        </div>
+            )}
+          </div>
+
+          {/* Section 2: Full Visual Promo Banners */}
+          <div className="space-y-3 pt-4 border-t border-white/[0.08]">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+                <Megaphone className="w-4 h-4 text-[#FF6A13]" />
+                <span>بانرات الإعلانات والعروض</span>
+                <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-[11px] text-white/60 tabular-nums">
+                  {visualBanners.length}
+                </span>
+              </h3>
+            </div>
+
+            {visualBanners.length === 0 ? (
+              <div className="rounded-2xl bg-[#141417] border border-white/[0.08] px-5 py-8 text-center space-y-3">
+                <p className="text-sm font-bold text-white/75">
+                  لا توجد بانرات إعلانات معروضة حاليًا
+                </p>
+                <button
+                  type="button"
+                  onClick={openNewBanner}
+                  className="min-h-[40px] inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white text-xs font-bold transition-colors"
+                >
+                  <Plus className="w-4 h-4 text-[#FF6A13]" />
+                  <span>إضافة بانر إعلان</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {visualBanners.map((item) => {
+                  const expired = isPromoExpired(item.expiresAt);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rounded-2xl bg-[#141417] border p-4 space-y-3 ${
+                        item.active && !expired ? 'border-white/12' : 'border-white/5 opacity-75'
+                      }`}
+                    >
+                      <PromoBannerCard banner={item} previewMode />
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                          <span
+                            className={`px-2.5 py-1 rounded-lg border ${
+                              expired
+                                ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                                : item.active
+                                  ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                                  : 'bg-white/[0.06] border-white/10 text-white/60'
+                            }`}
+                          >
+                            {expired ? 'منتهي الصلاحية' : item.active ? 'ظاهر الآن' : 'مخفي'}
+                          </span>
+                          <span className="text-white/50">
+                            {item.placement === 'both'
+                              ? 'شريط علوي + بانر'
+                              : item.placement === 'hero'
+                                ? 'بانر فقط'
+                                : 'شريط علوي فقط'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditBanner(item)}
+                            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-bold text-white"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-[#FF6A13]" />
+                            <span>تعديل</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={togglingId === item.id}
+                            onClick={() => handleToggle(item)}
+                            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0B0B0D] border border-white/10 hover:border-white/25 text-xs font-bold text-white/80"
+                          >
+                            {item.active ? (
+                              <>
+                                <EyeOff className="w-3.5 h-3.5" />
+                                <span>إخفاء</span>
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="w-3.5 h-3.5 text-emerald-400" />
+                                <span>إظهار</span>
+                              </>
+                            )}
+                          </button>
+
+                          {confirmDeleteId === item.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={deletingId === item.id}
+                                onClick={() => handleDelete(item)}
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold"
+                              >
+                                تأكيد
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId('')}
+                                className="min-h-[32px] px-2 py-1 rounded-lg bg-white/[0.06] text-white/75 text-[11px] font-bold"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`حذف ${item.title}`}
+                              onClick={() => setConfirmDeleteId(item.id)}
+                              className="w-8 h-8 rounded-lg hover:bg-rose-500/15 text-rose-300/75 hover:text-rose-200 flex items-center justify-center"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
       )}
     </div>
   );

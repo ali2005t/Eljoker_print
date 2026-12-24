@@ -1,5 +1,6 @@
 import { ArrowDownLeft } from 'lucide-react';
-import { buildWhatsAppUrl } from '../data/catalog';
+import { useStore } from '../context/StoreContext';
+import { buildDynamicWhatsAppUrl } from '../types/store';
 import { HeroLogoMotion } from './HeroLogoMotion';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
@@ -8,8 +9,12 @@ interface HeroProps {
 }
 
 export function Hero({ heroReady = true }: HeroProps) {
-  const heroWhatsAppUrl = buildWhatsAppUrl(
-    'السلام عليكم، أريد الاستفسار عن الطباعة ودروع التكريم من الجوكر برنت.'
+  const { heroContent, siteConfig } = useStore();
+
+  const heroWhatsAppUrl = buildDynamicWhatsAppUrl(
+    siteConfig.whatsappLocal,
+    heroContent.whatsappMessage ||
+      'السلام عليكم، أريد الاستفسار عن الطباعة ودروع التكريم من الجوكر برنت.'
   );
 
   return (
@@ -35,35 +40,43 @@ export function Hero({ heroReady = true }: HeroProps) {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
           <div className="lg:col-span-6 text-right">
             <h1 className="hero-enter text-[clamp(2rem,4.5vw,3.5rem)] leading-[1.22] font-extrabold text-white tracking-normal max-w-xl">
-              كل ما تحتاجه من{' '}
-              <span className="text-[#FF6A13]">الطباعة والتكريم</span> في مكان
-              واحد
+              {heroContent.titlePrefix && <>{heroContent.titlePrefix} </>}
+              {heroContent.titleHighlight && (
+                <span className="text-[#FF6A13]">
+                  {heroContent.titleHighlight}
+                </span>
+              )}
+              {heroContent.titleSuffix && <> {heroContent.titleSuffix}</>}
             </h1>
 
-            <p className="hero-enter hero-enter-delay-1 mt-6 text-base sm:text-lg leading-[1.85] text-white/75 max-w-xl">
-              دروع تكريم وأختام وبانرات وفيستات أمن صناعي ويونيفورم وطباعة لوجو
-              بجودة عالية وألوان ثابتة، وأسعار خاصة للكميات والتوصيل لأي مكان في
-              مصر.
-            </p>
+            {heroContent.subtitle && (
+              <p className="hero-enter hero-enter-delay-1 mt-6 text-base sm:text-lg leading-[1.85] text-white/75 max-w-xl">
+                {heroContent.subtitle}
+              </p>
+            )}
 
             <div className="hero-enter hero-enter-delay-2 mt-8 flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5">
-              <a
-                href={heroWhatsAppUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[50px] inline-flex items-center justify-center gap-2.5 px-7 py-3 rounded-lg bg-[#FF6A13] hover:bg-[#E55A0A] text-white font-bold text-base transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_28px_-8px_rgba(255,106,19,0.55)] whitespace-nowrap"
-              >
-                <WhatsAppIcon className="w-5 h-5 shrink-0" />
-                <span>اطلب عبر واتساب</span>
-              </a>
+              {heroContent.primaryCtaLabel && (
+                <a
+                  href={heroWhatsAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[50px] inline-flex items-center justify-center gap-2.5 px-7 py-3 rounded-lg bg-[#FF6A13] hover:bg-[#E55A0A] text-white font-bold text-base transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_28px_-8px_rgba(255,106,19,0.55)] whitespace-nowrap"
+                >
+                  <WhatsAppIcon className="w-5 h-5 shrink-0" />
+                  <span>{heroContent.primaryCtaLabel}</span>
+                </a>
+              )}
 
-              <a
-                href="#products"
-                className="min-h-[50px] inline-flex items-center justify-center gap-2 px-7 py-3 rounded-lg border border-white/25 hover:border-[#FF6A13] text-white hover:text-[#FF6A13] font-bold text-base transition-all duration-200 hover:-translate-y-0.5 whitespace-nowrap"
-              >
-                <span>شاهد المنتجات</span>
-                <ArrowDownLeft className="w-4 h-4 shrink-0" />
-              </a>
+              {heroContent.secondaryCtaLabel && (
+                <a
+                  href="#products"
+                  className="min-h-[50px] inline-flex items-center justify-center gap-2 px-7 py-3 rounded-lg border border-white/25 hover:border-[#FF6A13] text-white hover:text-[#FF6A13] font-bold text-base transition-all duration-200 hover:-translate-y-0.5 whitespace-nowrap"
+                >
+                  <span>{heroContent.secondaryCtaLabel}</span>
+                  <ArrowDownLeft className="w-4 h-4 shrink-0" />
+                </a>
+              )}
             </div>
           </div>
 
@@ -75,3 +88,4 @@ export function Hero({ heroReady = true }: HeroProps) {
     </section>
   );
 }
+

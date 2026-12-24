@@ -85,7 +85,7 @@ export function Footer({
           <div className="lg:col-span-7 text-center lg:text-right flex flex-col items-center lg:items-start">
             <h2 className="text-3xl sm:text-4xl font-extrabold text-white leading-[1.25] max-w-xl">
               جاهز تبدأ طلبك مع{' '}
-              <span className="text-[#FF6A13]">الجوكر برنت</span>؟
+              <span className="text-[#FF6A13]">{siteConfig.brandName}</span>؟
             </h2>
             <p className="mt-4 text-base sm:text-lg text-white/65 leading-[1.8] max-w-xl">
               ابعتلنا تفاصيل الطباعة أو دروع التكريم أو الأختام أو الكميات

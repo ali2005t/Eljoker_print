@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AdminDashboard, type AdminTab } from './components/AdminDashboard';
 import { BrandShowcase } from './components/BrandShowcase';
 import { Contact } from './components/Contact';
+import { CustomerReviews } from './components/CustomerReviews';
 import { DeveloperDashboard, type DevTab } from './components/DeveloperDashboard';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingWhatsApp } from './components/FloatingWhatsApp';
@@ -22,21 +23,25 @@ import { Stamps } from './components/Stamps';
 import { WhyUs } from './components/WhyUs';
 import { WorkshopBanner } from './components/WorkshopBanner';
 import { StoreProvider, useStore } from './context/StoreContext';
-import { getSubscriptionStatus } from './types/store';
+import {
+  getSubscriptionStatus,
+  isAdminMaintenanceActive,
+  parseMaintenanceEndMs,
+} from './types/store';
 
 const DEFAULT_TITLE =
   'الجوكر برنت | طباعة ودروع تكريم وأختام وفيستات أمن صناعي';
 
 type RouteState =
   | { view: 'home' }
-  | { view: 'admin'; tab: AdminTab; settingsView?: 'payments' | 'admins' }
+  | { view: 'admin'; tab: AdminTab; settingsView?: 'payments' | 'admins' | 'maintenance' }
   | { view: 'dev'; tab: DevTab }
   | { view: 'track'; code?: string }
   | { view: 'product'; productId: string };
 
 function normalizeAdminRoute(raw?: string): {
   tab: AdminTab;
-  settingsView?: 'payments' | 'admins';
+  settingsView?: 'payments' | 'admins' | 'maintenance';
 } {
   switch ((raw || '').toLowerCase()) {
     case 'products':
@@ -44,13 +49,26 @@ function normalizeAdminRoute(raw?: string): {
     case 'promos':
     case 'offers':
     case 'ads':
+    case 'coupons':
+    case 'discounts':
       return { tab: 'promos' };
+    case 'reviews':
+    case 'ratings':
+      return { tab: 'reviews' };
+    case 'branding':
+    case 'brand':
+    case 'identity':
+    case 'design':
+    case 'hero':
+      return { tab: 'branding' };
     case 'shipping':
       return { tab: 'shipping' };
     case 'profits':
       return { tab: 'profits' };
     case 'payments':
       return { tab: 'settings', settingsView: 'payments' };
+    case 'maintenance':
+      return { tab: 'settings', settingsView: 'maintenance' };
     case 'admins':
       return { tab: 'settings', settingsView: 'admins' };
     case 'settings':
@@ -151,14 +169,33 @@ const ANNOUNCEMENT_TONE_CLASSES: Record<string, string> = {
 };
 
 function AppShell() {
-  const { products, promoBanners, catalogLoading, siteConfig, isDeveloper } = useStore();
+  const {
+    products,
+    promoBanners,
+    adminMaintenance,
+    catalogLoading,
+    siteConfig,
+    isDeveloper,
+  } = useStore();
   const [route, setRoute] = useState<RouteState>(() => parseRouteFromLocation());
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [showIntro, setShowIntro] = useState<boolean>(
     () =>
       parseRouteFromLocation().view === 'home' &&
       !siteConfig.maintenanceMode &&
+      !isAdminMaintenanceActive(adminMaintenance) &&
       siteConfig.showIntroAnimation !== false
   );
+
+  // Re-check timer every 15s when admin maintenance has a scheduled end time
+  useEffect(() => {
+    const endMs = parseMaintenanceEndMs(adminMaintenance.endsAt);
+    if (!adminMaintenance.enabled || endMs === null || endMs <= Date.now()) {
+      return;
+    }
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, [adminMaintenance.enabled, adminMaintenance.endsAt]);
 
   useEffect(() => {
     const syncCleanUrl = () => {
@@ -211,7 +248,9 @@ function AppShell() {
 
   const subStatus = getSubscriptionStatus(siteConfig);
   const isExpiredLocked = siteConfig.subscriptionAutoLock && subStatus.isExpired;
-  const isSiteLocked = siteConfig.maintenanceMode || isExpiredLocked;
+  const isDevLocked = siteConfig.maintenanceMode || isExpiredLocked;
+  const isAdminMaintLocked = isAdminMaintenanceActive(adminMaintenance, nowMs);
+  const isSiteLocked = isDevLocked || isAdminMaintLocked;
 
   useEffect(() => {
     if (route.view === 'dev') {
@@ -232,7 +271,7 @@ function AppShell() {
     }
     document.title = activeProduct
       ? `${activeProduct.name} | ${siteConfig.brandName}`
-      : DEFAULT_TITLE;
+      : `${siteConfig.brandName} | طباعة ودروع تكريم وأختام وفيستات أمن صناعي`;
   }, [
     activeProduct,
     route.view,
@@ -337,12 +376,25 @@ function AppShell() {
     );
   }
 
-  // Maintenance / Closed-site / Subscription-expired gate for public visitors and client admin
-  if (isSiteLocked) {
+  // Developer maintenance / subscription-expired gate locks public site AND client admin
+  if (isDevLocked) {
     return (
       <MaintenanceScreen
         config={siteConfig}
         isSubscriptionLocked={isExpiredLocked && !siteConfig.maintenanceMode}
+      />
+    );
+  }
+
+  // Client admin maintenance locks ONLY public visitors so /admin stays open to manage or unlock
+  if (isAdminMaintLocked && route.view !== 'admin') {
+    return (
+      <MaintenanceScreen
+        config={siteConfig}
+        endsAt={adminMaintenance.endsAt}
+        customMessage={adminMaintenance.message}
+        customReturnNote={adminMaintenance.returnNote}
+        onExpire={() => setNowMs(Date.now())}
       />
     );
   }
@@ -503,6 +555,8 @@ function AppShell() {
             {siteConfig.showStamps !== false && <SectionDivider />}
             {siteConfig.showWhyUs !== false && <WhyUs />}
             {siteConfig.showBrandShowcase !== false && <BrandShowcase />}
+            <SectionDivider />
+            <CustomerReviews />
             <SectionDivider />
             <Contact />
           </>

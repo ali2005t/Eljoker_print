@@ -12,6 +12,7 @@ import {
   Globe,
   Headphones,
   History,
+  LayoutGrid,
   Link2,
   Loader2,
   Lock,
@@ -36,6 +37,7 @@ import {
 import { useStore } from '../context/StoreContext';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
+  formatFriendlyFirestoreError,
   provisionEmailPasswordAccount,
 } from '../lib/firebase';
 import {
@@ -80,7 +82,9 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { DeveloperLoginScreen } from './DeveloperLoginScreen';
 import { DeveloperMessageModal } from './DeveloperMessageModal';
+import { HeroTextEditorCard } from './HeroTextEditorCard';
 import { MaintenanceScreen } from './MaintenanceScreen';
+import { StoreBrandingAndSectionsCard } from './StoreBrandingAndSectionsCard';
 
 export type DevTab = 'status' | 'site' | 'features' | 'stats' | 'logs' | 'access';
 
@@ -91,8 +95,17 @@ interface DeveloperDashboardProps {
   onBackHome: () => void;
 }
 
+type DevNavGroupKey = 'control' | 'store' | 'security';
+
+const DEV_NAV_GROUPS: Array<{ key: DevNavGroupKey; title: string }> = [
+  { key: 'control', title: 'التحكم والحالة' },
+  { key: 'store', title: 'المتجر والتقارير' },
+  { key: 'security', title: 'الأمان والصلاحيات' },
+];
+
 const DEV_NAV: Array<{
   key: DevTab;
+  group: DevNavGroupKey;
   label: string;
   mobileLabel: string;
   desc: string;
@@ -100,27 +113,31 @@ const DEV_NAV: Array<{
 }> = [
   {
     key: 'status',
+    group: 'control',
     label: 'حالة الموقع والصيانة',
     mobileLabel: 'الصيانة',
     desc: 'إغلاق الموقع مؤقتًا، إيقاف الطلبات، أو تفعيل شريط إعلان علوي.',
     icon: Power,
   },
   {
-    key: 'site',
-    label: 'بيانات الموقع والاتصال',
-    mobileLabel: 'البيانات',
-    desc: 'تعديل الاسم ورقم الواتساب والعنوان وروابط فيسبوك والخريطة مباشرة.',
-    icon: Globe,
-  },
-  {
     key: 'features',
+    group: 'control',
     label: 'الاشتراك والميزات والنسخ',
     mobileLabel: 'الاشتراك',
     desc: 'إدارة مدة الاشتراك، زر الدعم الفني، تفعيل الميزات، والنسخ الاحتياطي JSON.',
     icon: SlidersHorizontal,
   },
   {
+    key: 'site',
+    group: 'store',
+    label: 'بيانات الموقع والاتصال',
+    mobileLabel: 'البيانات',
+    desc: 'تعديل الاسم ورقم الواتساب والعنوان وروابط فيسبوك والخريطة مباشرة.',
+    icon: Globe,
+  },
+  {
     key: 'stats',
+    group: 'store',
     label: 'الملخص والمكسب',
     mobileLabel: 'الأرباح',
     desc: 'قراءة فورية لمبيعات العميل وتكاليف المنتجات وصافي الربح.',
@@ -128,6 +145,7 @@ const DEV_NAV: Array<{
   },
   {
     key: 'logs',
+    group: 'security',
     label: 'سجل النشاط',
     mobileLabel: 'السجل',
     desc: 'سجل محمي غير قابل للتعديل لكل عمليات المطور وأدمن العميل.',
@@ -135,12 +153,15 @@ const DEV_NAV: Array<{
   },
   {
     key: 'access',
+    group: 'security',
     label: 'المشرفون والمطورون',
     mobileLabel: 'الصلاحيات',
     desc: 'تحكم كامل في إيميلات العميل وإيميلات المطورين المستقلة.',
     icon: Users,
   },
 ];
+
+const MOBILE_PRIMARY_DEV_TABS: DevTab[] = ['status', 'site', 'features', 'stats'];
 
 export function DeveloperDashboard({
   activeTab,
@@ -167,6 +188,7 @@ export function DeveloperDashboard({
   const [draft, setDraft] = useState<SiteConfig>(siteConfig);
   const [savingConfig, setSavingConfig] = useState(false);
   const [show404Preview, setShow404Preview] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
   // Developer-to-client popup message state
   const [liveDevMsg, setLiveDevMsg] = useState<DevMessageRecord>(DEFAULT_DEV_MESSAGE);
@@ -213,7 +235,10 @@ export function DeveloperDashboard({
   );
 
   const notify = useCallback((msg: string, isError = false) => {
-    setToast({ msg, isError });
+    setToast({
+      msg: isError ? formatFriendlyFirestoreError(msg) : msg,
+      isError,
+    });
   }, []);
 
   useEffect(() => {
@@ -299,13 +324,21 @@ export function DeveloperDashboard({
       return;
     }
     loadMeta();
+  }, [authReady, isDeveloper, user, loadMeta]);
+
+  useEffect(() => {
+    if (!authReady || !isDeveloper || !user || activeTab !== 'logs') return;
     loadLogs();
+  }, [authReady, isDeveloper, user, activeTab, loadLogs]);
+
+  useEffect(() => {
+    if (!authReady || !isDeveloper || !user || activeTab !== 'stats') return;
     const unsub = subscribeOrdersAdmin(
       (list) => setOrders(list),
       () => {}
     );
     return unsub;
-  }, [authReady, isDeveloper, user, loadMeta, loadLogs]);
+  }, [authReady, isDeveloper, user, activeTab]);
 
   const handleExportBackup = async () => {
     setExportingBackup(true);
@@ -741,13 +774,47 @@ export function DeveloperDashboard({
   }
 
   const currentMeta = DEV_NAV.find((n) => n.key === activeTab) ?? DEV_NAV[0];
+  const sidebarSub = getSubscriptionStatus(siteConfig);
+  const sidebarIsLocked =
+    siteConfig.maintenanceMode ||
+    (sidebarSub.isExpired && siteConfig.subscriptionAutoLock);
+  const sidebarIsWarning =
+    !sidebarIsLocked &&
+    (siteConfig.ordersPaused ||
+      sidebarSub.isExpired ||
+      sidebarSub.isExpiringSoon);
+  const sidebarStatusTone: 'live' | 'warning' | 'locked' = sidebarIsLocked
+    ? 'locked'
+    : sidebarIsWarning
+      ? 'warning'
+      : 'live';
+  const sidebarStatusLabel = siteConfig.maintenanceMode
+    ? 'وضع الصيانة مفعّل'
+    : sidebarSub.isExpired && siteConfig.subscriptionAutoLock
+      ? 'مغلق (انتهى الاشتراك)'
+      : sidebarSub.isExpired
+        ? 'الاشتراك منتهي'
+        : siteConfig.ordersPaused
+          ? 'الطلبات متوقفة'
+          : sidebarSub.isExpiringSoon
+            ? 'ينتهي الاشتراك قريبًا'
+            : 'المتجر يعمل الآن';
+
+  const getDevTabCount = (key: DevTab): number | null => {
+    if (key === 'logs') return auditLogs.length > 0 ? auditLogs.length : null;
+    if (key === 'access') {
+      const total = clientAdmins.length + devEmails.length + (bootstrapEnabled ? 1 : 0);
+      return total > 0 ? total : null;
+    }
+    return null;
+  };
 
   return (
     <div className="min-h-screen bg-[#070709] text-white flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 xl:w-72 shrink-0 sticky top-0 h-screen bg-[#0E0E11] border-l border-white/[0.08]">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 xl:w-72 shrink-0 sticky top-0 h-screen bg-[#0F0F12] border-l border-white/[0.08]">
         <div className="h-16 px-5 flex items-center gap-3 border-b border-white/[0.07]">
-          <BrandLogo size={32} />
+          <BrandLogo size={34} />
           <div className="min-w-0">
             <p className="text-sm font-extrabold text-white truncate">
               لوحة <span className="text-[#FF6A13]">المطور</span>
@@ -758,24 +825,104 @@ export function DeveloperDashboard({
           </div>
         </div>
 
-        <nav className="flex-1 p-3.5 space-y-1.5 overflow-y-auto">
-          {DEV_NAV.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => onTabChange(item.key)}
-                className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl flex items-center gap-2.5 text-sm font-bold transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[#FF6A13] text-white'
-                    : 'text-white/70 hover:text-white hover:bg-white/[0.05]'
+        {/* Live Site Status Pill */}
+        <div className="px-3 pt-3 pb-1">
+          <button
+            type="button"
+            onClick={() => onTabChange('status')}
+            className={`w-full px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-[11px] font-bold transition-colors ${
+              sidebarStatusTone === 'locked'
+                ? 'bg-rose-950/35 border-rose-500/35 text-rose-200 hover:bg-rose-950/55'
+                : sidebarStatusTone === 'warning'
+                  ? 'bg-amber-950/30 border-amber-500/35 text-amber-200 hover:bg-amber-950/45'
+                  : 'bg-emerald-950/25 border-emerald-500/25 text-emerald-200 hover:bg-emerald-950/40'
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <span
+                aria-hidden="true"
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  sidebarStatusTone === 'locked'
+                    ? 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.9)]'
+                    : sidebarStatusTone === 'warning'
+                      ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]'
+                      : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]'
                 }`}
-              >
-                <Icon className="w-[18px] h-[18px] shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </button>
+              />
+              <span className="truncate">{sidebarStatusLabel}</span>
+            </span>
+          </button>
+        </div>
+
+        <nav
+          aria-label="أقسام لوحة المطور"
+          className="flex-1 p-3 space-y-3.5 overflow-y-auto sidebar-scroll"
+        >
+          {DEV_NAV_GROUPS.map((group) => {
+            const items = DEV_NAV.filter((item) => item.group === group.key);
+            return (
+              <div key={group.key} className="space-y-1">
+                <p className="px-3 pb-0.5 text-[10px] font-extrabold text-white/40 tracking-wide">
+                  {group.title}
+                </p>
+                {items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.key;
+                  const count = getDevTabCount(item.key);
+                  const showStatusDot = item.key === 'status' && sidebarStatusTone !== 'live';
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => onTabChange(item.key)}
+                      aria-current={active ? 'page' : undefined}
+                      className={`relative w-full min-h-[40px] px-3.5 py-2 rounded-xl flex items-center justify-between gap-2 text-[13px] font-bold transition-all whitespace-nowrap overflow-hidden ${
+                        active
+                          ? 'bg-gradient-to-l from-[#FF6A13]/22 via-[#FF6A13]/12 to-transparent border border-[#FF6A13]/45 text-white shadow-[0_6px_20px_-10px_rgba(255,106,19,0.55)]'
+                          : 'border border-transparent text-white/70 hover:text-white hover:bg-white/[0.04]'
+                      }`}
+                    >
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute right-0 top-1.5 bottom-1.5 w-[3px] rounded-l-full bg-[#FF6A13] shadow-[0_0_10px_#FF6A13]"
+                        />
+                      )}
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon
+                          className={`w-[17px] h-[17px] shrink-0 transition-colors ${
+                            active ? 'text-[#FF6A13]' : 'text-white/45'
+                          }`}
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        {showStatusDot && (
+                          <span
+                            aria-label={sidebarStatusLabel}
+                            className={`w-2 h-2 rounded-full ${
+                              sidebarStatusTone === 'locked'
+                                ? 'bg-rose-400'
+                                : 'bg-amber-400'
+                            }`}
+                          />
+                        )}
+                        {count !== null && (
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold tabular-nums ${
+                              active
+                                ? 'bg-[#FF6A13] text-white'
+                                : 'bg-white/[0.06] text-white/55'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
 
@@ -800,43 +947,60 @@ export function DeveloperDashboard({
         </nav>
 
         <div className="p-3.5 border-t border-white/[0.07] space-y-2.5">
-          <p
-            dir="ltr"
-            className="px-2 text-xs font-bold text-white/70 truncate text-right"
-          >
-            {user.email}
-          </p>
+          <div className="px-2 min-w-0">
+            <p className="text-[11px] text-white/45">مسجّل الدخول بـ</p>
+            <p
+              dir="ltr"
+              className="text-xs font-bold text-white/85 truncate text-right"
+            >
+              {user.email}
+            </p>
+          </div>
           <button
             type="button"
             onClick={signOutAdmin}
-            className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-3 rounded-xl bg-white/[0.05] hover:bg-rose-500/15 border border-white/[0.08] text-xs font-bold text-white/80 hover:text-rose-200 transition-colors"
+            className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-white/[0.05] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/35 text-xs font-bold text-white/80 hover:text-rose-200 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>تسجيل الخروج</span>
           </button>
+          <p
+            dir="ltr"
+            className="pt-1 text-center text-[10px] font-semibold text-white/40 tracking-wide"
+          >
+            Powered by{' '}
+            <span className="text-[#FF8A3D] font-extrabold">
+              ASAS Software Solutions
+            </span>
+          </p>
         </div>
       </aside>
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="sticky top-0 z-30 h-14 lg:h-16 bg-[#070709]/92 backdrop-blur-md border-b border-white/[0.08]">
-          <div className="h-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h1 className="text-base lg:text-lg font-extrabold text-white truncate">
-                {currentMeta.label}
-              </h1>
-              <p className="hidden sm:block text-[11px] text-white/50 truncate">
-                {currentMeta.desc}
-              </p>
+          <div className="h-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="lg:hidden shrink-0">
+                <BrandLogo size={28} />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-base lg:text-lg font-extrabold text-white truncate">
+                  {currentMeta.label}
+                </h1>
+                <p className="hidden sm:block text-[11px] text-white/50 truncate">
+                  {currentMeta.desc}
+                </p>
+              </div>
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={loadMeta}
-                title="تحديث"
+                title="تحديث البيانات"
                 aria-label="تحديث"
-                className="min-w-[40px] min-h-[40px] rounded-xl bg-[#111114] border border-white/10 hover:border-[#FF6A13]/60 flex items-center justify-center text-white/80"
+                className="min-w-[40px] min-h-[40px] rounded-xl bg-[#111114] border border-white/10 hover:border-[#FF6A13]/60 flex items-center justify-center text-white/80 transition-colors"
               >
                 <RefreshCw
                   className={`w-4 h-4 ${loadingMeta ? 'animate-spin text-[#FF6A13]' : ''}`}
@@ -845,7 +1009,7 @@ export function DeveloperDashboard({
               <button
                 type="button"
                 onClick={onOpenClientAdmin}
-                className="min-h-[40px] px-3 rounded-xl bg-[#111114] border border-white/10 hover:border-[#FF6A13]/60 text-xs font-bold text-white/85 whitespace-nowrap hidden sm:inline-flex items-center gap-1.5"
+                className="min-h-[40px] px-3 rounded-xl bg-[#111114] border border-white/10 hover:border-[#FF6A13]/60 text-xs font-bold text-white/85 whitespace-nowrap hidden sm:inline-flex items-center gap-1.5 transition-colors"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-[#FF6A13]" />
                 <span>لوحة العميل</span>
@@ -862,7 +1026,7 @@ export function DeveloperDashboard({
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-24 lg:pb-12 space-y-6">
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-24 lg:pb-12 space-y-6">
           {/* STATUS / MAINTENANCE TAB */}
           {activeTab === 'status' && (() => {
             const liveSub = getSubscriptionStatus(siteConfig);
@@ -1564,126 +1728,136 @@ export function DeveloperDashboard({
 
           {/* SITE DATA / CONTACT TAB */}
           {activeTab === 'site' && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSaveConfig(draft, 'تم تحديث بيانات الموقع والاتصال فورًا.');
-              }}
-              className="rounded-2xl bg-[#111114] border border-white/10 p-5 sm:p-6 space-y-5"
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-white/75 mb-1.5">
-                    اسم البراند / المتجر
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={80}
-                    value={draft.brandName}
-                    onChange={(e) =>
-                      setDraft({ ...draft, brandName: e.target.value })
-                    }
-                    className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none"
-                  />
+            <div className="space-y-6">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSaveConfig(draft, 'تم تحديث بيانات الموقع والاتصال فورًا.');
+                }}
+                className="rounded-2xl bg-[#111114] border border-white/10 p-5 sm:p-6 space-y-5"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-white/75 mb-1.5">
+                      اسم البراند / المتجر
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={draft.brandName}
+                      onChange={(e) =>
+                        setDraft({ ...draft, brandName: e.target.value })
+                      }
+                      className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-white/75 mb-1.5">
+                      رقم الواتساب المحلي (يتحدث في كل أزرار الموقع)
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      maxLength={30}
+                      value={draft.whatsappLocal}
+                      onChange={(e) =>
+                        setDraft({ ...draft, whatsappLocal: e.target.value })
+                      }
+                      placeholder="01142288411"
+                      className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none text-left tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-white/75 mb-1.5">
+                      رابط صفحة الفيسبوك
+                    </label>
+                    <input
+                      type="url"
+                      dir="ltr"
+                      maxLength={300}
+                      value={draft.facebookUrl}
+                      onChange={(e) =>
+                        setDraft({ ...draft, facebookUrl: e.target.value })
+                      }
+                      className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-xs text-white outline-none text-left"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-white/75 mb-1.5">
+                      رابط خرائط جوجل
+                    </label>
+                    <input
+                      type="url"
+                      dir="ltr"
+                      maxLength={300}
+                      value={draft.mapsUrl}
+                      onChange={(e) =>
+                        setDraft({ ...draft, mapsUrl: e.target.value })
+                      }
+                      className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-xs text-white outline-none text-left"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-white/75 mb-1.5">
+                      العنوان المعروض للعملاء
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={240}
+                      value={draft.address}
+                      onChange={(e) =>
+                        setDraft({ ...draft, address: e.target.value })
+                      }
+                      className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-white/75 mb-1.5">
+                      الدومين المعروض
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      maxLength={160}
+                      value={draft.domain}
+                      onChange={(e) =>
+                        setDraft({ ...draft, domain: e.target.value })
+                      }
+                      className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none text-left"
+                    />
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-white/75 mb-1.5">
-                    رقم الواتساب المحلي (يتحدث في كل أزرار الموقع)
-                  </label>
-                  <input
-                    type="text"
-                    dir="ltr"
-                    maxLength={30}
-                    value={draft.whatsappLocal}
-                    onChange={(e) =>
-                      setDraft({ ...draft, whatsappLocal: e.target.value })
-                    }
-                    placeholder="01142288411"
-                    className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none text-left tabular-nums"
-                  />
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="submit"
+                    disabled={savingConfig}
+                    className="w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-7 py-2.5 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] text-white font-bold text-sm transition-colors"
+                  >
+                    {savingConfig ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Save className="w-4 h-4" />
+                    )}
+                    <span>حفظ بيانات الموقع</span>
+                  </button>
                 </div>
+              </form>
 
-                <div>
-                  <label className="block text-xs font-bold text-white/75 mb-1.5">
-                    رابط صفحة الفيسبوك
-                  </label>
-                  <input
-                    type="url"
-                    dir="ltr"
-                    maxLength={300}
-                    value={draft.facebookUrl}
-                    onChange={(e) =>
-                      setDraft({ ...draft, facebookUrl: e.target.value })
-                    }
-                    className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-xs text-white outline-none text-left"
-                  />
-                </div>
+              <HeroTextEditorCard onNotify={notify} defaultExpanded={true} />
 
-                <div>
-                  <label className="block text-xs font-bold text-white/75 mb-1.5">
-                    رابط خرائط جوجل
-                  </label>
-                  <input
-                    type="url"
-                    dir="ltr"
-                    maxLength={300}
-                    value={draft.mapsUrl}
-                    onChange={(e) =>
-                      setDraft({ ...draft, mapsUrl: e.target.value })
-                    }
-                    className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-xs text-white outline-none text-left"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-white/75 mb-1.5">
-                    العنوان المعروض للعملاء
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={240}
-                    value={draft.address}
-                    onChange={(e) =>
-                      setDraft({ ...draft, address: e.target.value })
-                    }
-                    className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-white/75 mb-1.5">
-                    الدومين المعروض
-                  </label>
-                  <input
-                    type="text"
-                    dir="ltr"
-                    maxLength={160}
-                    value={draft.domain}
-                    onChange={(e) =>
-                      setDraft({ ...draft, domain: e.target.value })
-                    }
-                    className="w-full rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white outline-none text-left"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end pt-2">
-                <button
-                  type="submit"
-                  disabled={savingConfig}
-                  className="w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-7 py-2.5 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] text-white font-bold text-sm transition-colors"
-                >
-                  {savingConfig ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Save className="w-4 h-4" />
-                  )}
-                  <span>حفظ بيانات الموقع</span>
-                </button>
-              </div>
-            </form>
+              <StoreBrandingAndSectionsCard
+                onNotify={notify}
+                showBrandEditor={false}
+                defaultExpanded={true}
+              />
+            </div>
           )}
 
           {/* SUBSCRIPTION, SUPPORT BUTTON, FEATURE FLAGS & BACKUP TAB */}
@@ -2886,33 +3060,177 @@ export function DeveloperDashboard({
         </main>
       </div>
 
-      {/* Mobile Fixed Bottom Nav */}
+      {/* Mobile Fixed 5-Slot Bottom Nav */}
       <nav
         aria-label="تنقل لوحة المطور"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0E0E11]/95 backdrop-blur-md border-t border-white/[0.09] pb-safe"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0F0F12]/95 backdrop-blur-md border-t border-white/[0.09] pb-safe"
       >
-        <div className="grid grid-cols-6 h-16 items-center">
-          {DEV_NAV.map((item) => {
+        <div className="grid grid-cols-5 h-16 items-center">
+          {MOBILE_PRIMARY_DEV_TABS.map((tabKey) => {
+            const item = DEV_NAV.find((n) => n.key === tabKey);
+            if (!item) return null;
             const Icon = item.icon;
-            const active = activeTab === item.key;
+            const active = activeTab === item.key && !mobileMoreOpen;
+            const showDot = item.key === 'status' && sidebarStatusTone !== 'live';
             return (
               <button
                 key={item.key}
                 type="button"
-                onClick={() => onTabChange(item.key)}
-                className={`h-full flex flex-col items-center justify-center gap-1 transition-colors px-0.5 ${
-                  active ? 'text-[#FF6A13]' : 'text-white/55'
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  onTabChange(item.key);
+                }}
+                aria-current={active ? 'page' : undefined}
+                className={`relative h-full flex flex-col items-center justify-center gap-1 transition-colors px-0.5 ${
+                  active ? 'text-[#FF6A13]' : 'text-white/55 hover:text-white/85'
                 }`}
               >
-                <Icon className="w-[18px] h-[18px]" />
-                <span className="text-[10px] font-bold leading-none whitespace-nowrap">
+                <span className="relative">
+                  <Icon className="w-[21px] h-[21px]" strokeWidth={active ? 2.4 : 1.9} />
+                  {showDot && (
+                    <span
+                      className={`absolute -top-0.5 -left-1 w-2.5 h-2.5 rounded-full border-2 border-[#0F0F12] ${
+                        sidebarStatusTone === 'locked' ? 'bg-rose-400' : 'bg-amber-400'
+                      }`}
+                    />
+                  )}
+                </span>
+                <span className="text-[11px] font-bold leading-none whitespace-nowrap">
                   {item.mobileLabel}
                 </span>
               </button>
             );
           })}
+
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen((prev) => !prev)}
+            aria-expanded={mobileMoreOpen}
+            className={`relative h-full flex flex-col items-center justify-center gap-1 transition-colors px-0.5 ${
+              mobileMoreOpen || !MOBILE_PRIMARY_DEV_TABS.includes(activeTab)
+                ? 'text-[#FF6A13]'
+                : 'text-white/55 hover:text-white/85'
+            }`}
+          >
+            <LayoutGrid
+              className="w-[21px] h-[21px]"
+              strokeWidth={mobileMoreOpen || !MOBILE_PRIMARY_DEV_TABS.includes(activeTab) ? 2.4 : 1.9}
+            />
+            <span className="text-[11px] font-bold leading-none whitespace-nowrap">
+              المزيد
+            </span>
+          </button>
         </div>
       </nav>
+
+      {/* Mobile Grouped "More" Drawer Sheet */}
+      {mobileMoreOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-black/70 backdrop-blur-sm"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-label="كل أقسام لوحة المطور"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-h-[82vh] overflow-y-auto sidebar-scroll rounded-t-3xl bg-[#111115] border-t border-white/15 p-5 pb-8 space-y-5 text-right"
+          >
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+              <div>
+                <h2 className="text-base font-extrabold text-white">كل أقسام لوحة المطور</h2>
+                <p className="text-[11px] text-white/50">{sidebarStatusLabel}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                aria-label="إغلاق القائمة"
+                className="w-9 h-9 rounded-xl bg-white/[0.06] text-white/75 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {DEV_NAV_GROUPS.map((group) => {
+              const items = DEV_NAV.filter((i) => i.group === group.key);
+              return (
+                <div key={group.key} className="space-y-2">
+                  <p className="text-[11px] font-extrabold text-white/45 px-1">
+                    {group.title}
+                  </p>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {items.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeTab === item.key;
+                      const count = getDevTabCount(item.key);
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => {
+                            setMobileMoreOpen(false);
+                            onTabChange(item.key);
+                          }}
+                          className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 border transition-colors ${
+                            active
+                              ? 'bg-[#FF6A13]/15 border-[#FF6A13] text-white'
+                              : 'bg-[#18181D] border-white/[0.07] text-white/85'
+                          }`}
+                        >
+                          <span className="flex items-center gap-3 min-w-0">
+                            <Icon
+                              className={`w-5 h-5 shrink-0 ${
+                                active ? 'text-[#FF6A13]' : 'text-white/55'
+                              }`}
+                            />
+                            <span className="text-right min-w-0">
+                              <span className="block text-sm font-bold truncate">
+                                {item.label}
+                              </span>
+                              <span className="block text-[11px] text-white/45 truncate">
+                                {item.desc}
+                              </span>
+                            </span>
+                          </span>
+                          {count !== null && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#FF6A13]/20 text-[#FF8A3D] text-xs font-extrabold tabular-nums shrink-0">
+                              {count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+
+            <div className="pt-3 border-t border-white/[0.08] grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  onOpenClientAdmin();
+                }}
+                className="min-h-[42px] px-3 rounded-xl bg-white/[0.05] text-xs font-bold text-white/85 inline-flex items-center justify-center gap-1.5"
+              >
+                <ShieldCheck className="w-4 h-4 text-[#FF6A13]" />
+                <span>لوحة العميل</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  onBackHome();
+                }}
+                className="min-h-[42px] px-3 rounded-xl bg-white/[0.05] text-xs font-bold text-white/80 inline-flex items-center justify-center gap-1.5"
+              >
+                <ExternalLink className="w-4 h-4 text-white/50" />
+                <span>عرض المتجر</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating Toast */}
       {toast && (
@@ -2935,7 +3253,7 @@ export function DeveloperDashboard({
         </div>
       )}
       {show404Preview && (
-        <div className="fixed inset-0 z-[100] bg-black/85 overflow-y-auto">
+        <div className="fixed inset-0 z-[100] bg-black/85 overflow-y-auto sidebar-scroll">
           <button
             type="button"
             onClick={() => setShow404Preview(false)}

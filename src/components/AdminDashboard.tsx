@@ -8,11 +8,14 @@ import {
   CreditCard,
   ExternalLink,
   Headphones,
+  LayoutGrid,
   Loader2,
   Lock,
   LogOut,
   Megaphone,
+  MessageSquareQuote,
   Package,
+  Palette,
   RefreshCw,
   Search,
   Settings,
@@ -22,6 +25,7 @@ import {
   Truck,
   Volume2,
   VolumeX,
+  Wrench,
   X,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
@@ -30,13 +34,16 @@ import {
   fetchAllPaymentMethodsAdmin,
   fetchAllProductCostsAdmin,
   fetchAllProductsAdmin,
+  fetchAllProductsBundleAdmin,
   fetchAllPromosAdmin,
+  fetchAllPublishedReviewsAdmin,
   fetchAllShippingZonesAdmin,
   fetchBootstrapOwnerEnabled,
   subscribeDevMessage,
-  subscribeOrdersAdmin,
+  subscribeOrdersAndReviewsAdmin,
   syncMissingOrderTrackingAdmin,
 } from '../lib/storeService';
+import { formatFriendlyFirestoreError } from '../lib/firebase';
 import {
   getBrowserNotifPermission,
   loadSoundEnabledPref,
@@ -51,7 +58,10 @@ import {
   DEFAULT_DEV_MESSAGE,
   buildDynamicWhatsAppUrl,
   getSubscriptionStatus,
+  isAdminMaintenanceActive,
+  splitBrandName,
   type AdminEmailRecord,
+  type CustomerReviewRecord,
   type DevMessageRecord,
   type FirestoreProductDoc,
   type OrderRecord,
@@ -64,79 +74,119 @@ import { BrandLogo } from './BrandLogo';
 import { DeveloperLoginScreen } from './DeveloperLoginScreen';
 import { DeveloperMessageModal } from './DeveloperMessageModal';
 import { AdminAdminsTab } from './admin/AdminAdminsTab';
+import { AdminBrandingTab } from './admin/AdminBrandingTab';
+import { AdminMaintenanceCard } from './admin/AdminMaintenanceCard';
 import { AdminOrdersTab } from './admin/AdminOrdersTab';
 import { AdminPaymentsTab } from './admin/AdminPaymentsTab';
 import { AdminProductsTab } from './admin/AdminProductsTab';
 import { AdminProfitsTab } from './admin/AdminProfitsTab';
 import { AdminPromosTab } from './admin/AdminPromosTab';
+import { AdminReviewsTab } from './admin/AdminReviewsTab';
 import { AdminShippingTab } from './admin/AdminShippingTab';
 
 export type AdminTab =
   | 'orders'
   | 'products'
   | 'promos'
+  | 'reviews'
   | 'shipping'
   | 'profits'
+  | 'branding'
   | 'settings';
+
+type NavGroupKey = 'sales' | 'store' | 'identity';
+
+interface AdminNavItem {
+  key: AdminTab;
+  group: NavGroupKey;
+  label: string;
+  mobileLabel: string;
+  description: string;
+  icon: typeof ClipboardList;
+}
 
 interface AdminDashboardProps {
   activeTab: AdminTab;
-  initialSettingsView?: 'payments' | 'admins';
+  initialSettingsView?: 'payments' | 'admins' | 'maintenance';
   onTabChange: (tab: AdminTab) => void;
   onOpenTrack: () => void;
   onBackHome: () => void;
 }
 
-const NAV_ITEMS: Array<{
-  key: AdminTab;
-  label: string;
-  mobileLabel: string;
-  description: string;
-  icon: typeof ClipboardList;
-}> = [
+const NAV_GROUPS: Array<{ key: NavGroupKey; title: string }> = [
+  { key: 'sales', title: 'المبيعات والطلبات' },
+  { key: 'store', title: 'المتجر والعروض' },
+  { key: 'identity', title: 'الهوية والإعدادات' },
+];
+
+const NAV_ITEMS: AdminNavItem[] = [
   {
     key: 'orders',
+    group: 'sales',
     label: 'الطلبات',
     mobileLabel: 'الطلبات',
     description: 'تابع الطلبات الجديدة وراجع إيصالات التحويل وحدّث الحالات والتكلفة.',
     icon: ClipboardList,
   },
   {
-    key: 'products',
-    label: 'المنتجات والأسعار',
-    mobileLabel: 'المنتجات',
-    description: 'أضف منتجات جديدة وعدّل الأسعار والألوان والستايلات وارفع الصور.',
-    icon: Package,
-  },
-  {
-    key: 'promos',
-    label: 'الإعلانات والعروض',
-    mobileLabel: 'العروض',
-    description: 'أضف بانرات خصومات وإعلانات وكوبونات تظهر مباشرة للعملاء في المتجر.',
-    icon: Megaphone,
-  },
-  {
-    key: 'shipping',
-    label: 'الشحن والتوصيل',
-    mobileLabel: 'الشحن',
-    description: 'حدد أسعار التوصيل ومدة الشحن لكل محافظة أو منطقة.',
-    icon: Truck,
-  },
-  {
     key: 'profits',
+    group: 'sales',
     label: 'الأرباح والمكسب',
     mobileLabel: 'الأرباح',
     description: 'ملخص المبيعات والتكلفة والشحن وصافي المكسب والمحصّل فعليًا.',
     icon: TrendingUp,
   },
   {
+    key: 'shipping',
+    group: 'sales',
+    label: 'الشحن والتوصيل',
+    mobileLabel: 'الشحن',
+    description: 'حدد أسعار التوصيل ومدة الشحن لكل محافظة أو منطقة.',
+    icon: Truck,
+  },
+  {
+    key: 'products',
+    group: 'store',
+    label: 'المنتجات والتصنيفات',
+    mobileLabel: 'المنتجات',
+    description: 'أضف منتجات جديدة وعدّل الأسعار والتصنيفات والألوان وارفع الصور.',
+    icon: Package,
+  },
+  {
+    key: 'promos',
+    group: 'store',
+    label: 'العروض وأكواد الخصم',
+    mobileLabel: 'العروض',
+    description: 'أنشئ أكواد خصم (كوبونات) وبانرات عروض تظهر مباشرة للعملاء.',
+    icon: Megaphone,
+  },
+  {
+    key: 'reviews',
+    group: 'store',
+    label: 'آراء العملاء',
+    mobileLabel: 'التقييمات',
+    description: 'راجع تقييمات وتعليقات العملاء ووافق عليها لتظهر في الصفحة الرئيسية.',
+    icon: MessageSquareQuote,
+  },
+  {
+    key: 'branding',
+    group: 'identity',
+    label: 'هوية المتجر والواجهة',
+    mobileLabel: 'الهوية',
+    description: 'عدّل اسم المتجر ونصوص أول شاشة وصور وأقسام الصفحة الرئيسية.',
+    icon: Palette,
+  },
+  {
     key: 'settings',
-    label: 'الإعدادات',
+    group: 'identity',
+    label: 'الإعدادات والصيانة',
     mobileLabel: 'الإعدادات',
-    description: 'إدارة طرق الدفع والمحافظ وقائمة المشرفين المصرّح لهم.',
+    description: 'طرق الدفع، وضع الصيانة والمؤقت، وقائمة المشرفين المصرّح لهم.',
     icon: Settings,
   },
 ];
+
+const MOBILE_PRIMARY_TABS: AdminTab[] = ['orders', 'products', 'promos', 'reviews'];
 
 export function AdminDashboard({
   activeTab,
@@ -158,11 +208,11 @@ export function AdminDashboard({
     resendVerificationEmail,
     refreshAuthStatus,
     signOutAdmin,
-    refreshCatalog,
     siteConfig,
+    adminMaintenance,
   } = useStore();
 
-  const [settingsSubTab, setSettingsSubTab] = useState<'payments' | 'admins'>(
+  const [settingsSubTab, setSettingsSubTab] = useState<'payments' | 'admins' | 'maintenance'>(
     initialSettingsView
   );
   useEffect(() => {
@@ -181,6 +231,10 @@ export function AdminDashboard({
   const [adminPromos, setAdminPromos] = useState<PromoBannerRecord[]>([]);
   const [promosLoading, setPromosLoading] = useState(false);
 
+  const [reviewSubmissions, setReviewSubmissions] = useState<OrderRecord[]>([]);
+  const [publishedReviews, setPublishedReviews] = useState<CustomerReviewRecord[]>([]);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+
   const [shippingZones, setShippingZones] = useState<ShippingZoneRecord[]>([]);
   const [shippingLoading, setShippingLoading] = useState(false);
 
@@ -192,6 +246,7 @@ export function AdminDashboard({
   const [adminsLoading, setAdminsLoading] = useState(false);
 
   const [refreshing, setRefreshing] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(
     null
   );
@@ -219,8 +274,13 @@ export function AdminDashboard({
   const knownOrderIdsRef = useRef<Set<string> | null>(null);
   const soundEnabledRef = useRef(soundEnabled);
   const brandNameRef = useRef(siteConfig.brandName);
+  const onTabChangeRef = useRef(onTabChange);
   const notifMenuRef = useRef<HTMLDivElement | null>(null);
   const baseTitleRef = useRef<string>('');
+
+  useEffect(() => {
+    onTabChangeRef.current = onTabChange;
+  }, [onTabChange]);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -231,7 +291,10 @@ export function AdminDashboard({
   }, [siteConfig.brandName]);
 
   const notify = useCallback((msg: string, isError = false) => {
-    setToast({ msg, isError });
+    setToast({
+      msg: isError ? formatFriendlyFirestoreError(msg) : msg,
+      isError,
+    });
   }, []);
 
   useEffect(() => {
@@ -376,6 +439,32 @@ export function AdminDashboard({
     }
   };
 
+  const loadProductsBundle = useCallback(async () => {
+    if (!isAdmin) return;
+    setProductsLoading(true);
+    setPromosLoading(true);
+    setReviewsLoading(true);
+    try {
+      const [bundle, costs] = await Promise.all([
+        fetchAllProductsBundleAdmin(),
+        fetchAllProductCostsAdmin().catch(() => ({} as Record<string, number>)),
+      ]);
+      setAdminProducts(bundle.products);
+      setAdminPromos(bundle.promos);
+      setPublishedReviews(bundle.publishedReviews);
+      setProductCosts(costs);
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : 'تعذّر تحميل بيانات المتجر.',
+        true
+      );
+    } finally {
+      setProductsLoading(false);
+      setPromosLoading(false);
+      setReviewsLoading(false);
+    }
+  }, [isAdmin, notify]);
+
   const loadProducts = useCallback(async () => {
     if (!isAdmin) return;
     setProductsLoading(true);
@@ -386,7 +475,6 @@ export function AdminDashboard({
       ]);
       setAdminProducts(list);
       setProductCosts(costs);
-      await refreshCatalog();
     } catch (err) {
       notify(
         err instanceof Error ? err.message : 'تعذّر تحميل المنتجات.',
@@ -395,7 +483,7 @@ export function AdminDashboard({
     } finally {
       setProductsLoading(false);
     }
-  }, [isAdmin, notify, refreshCatalog]);
+  }, [isAdmin, notify]);
 
   const loadPromos = useCallback(async () => {
     if (!isAdmin) return;
@@ -403,7 +491,6 @@ export function AdminDashboard({
     try {
       const list = await fetchAllPromosAdmin();
       setAdminPromos(list);
-      await refreshCatalog();
     } catch (err) {
       notify(
         err instanceof Error ? err.message : 'تعذّر تحميل الإعلانات والعروض.',
@@ -412,7 +499,23 @@ export function AdminDashboard({
     } finally {
       setPromosLoading(false);
     }
-  }, [isAdmin, notify, refreshCatalog]);
+  }, [isAdmin, notify]);
+
+  const loadPublishedReviews = useCallback(async () => {
+    if (!isAdmin) return;
+    setReviewsLoading(true);
+    try {
+      const list = await fetchAllPublishedReviewsAdmin();
+      setPublishedReviews(list);
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : 'تعذّر تحميل التقييمات.',
+        true
+      );
+    } finally {
+      setReviewsLoading(false);
+    }
+  }, [isAdmin, notify]);
 
   const loadShippingZones = useCallback(async () => {
     if (!isAdmin) return;
@@ -440,7 +543,6 @@ export function AdminDashboard({
     try {
       const list = await fetchAllPaymentMethodsAdmin();
       setAdminPayments(list);
-      await refreshCatalog();
     } catch (err) {
       notify(
         err instanceof Error ? err.message : 'تعذّر تحميل طرق الدفع.',
@@ -449,7 +551,7 @@ export function AdminDashboard({
     } finally {
       setPaymentsLoading(false);
     }
-  }, [isAdmin, notify, refreshCatalog]);
+  }, [isAdmin, notify]);
 
   const loadAdmins = useCallback(async () => {
     if (!isAdmin) return;
@@ -471,10 +573,11 @@ export function AdminDashboard({
     }
   }, [isAdmin, notify]);
 
-  // Real-time orders stream (strictly for verified admins)
+  // Single real-time orders + review submissions stream (halves Firestore reads)
   useEffect(() => {
     if (!authReady || !isAdmin || !user) {
       setOrders([]);
+      setReviewSubmissions([]);
       setOrdersLoading(false);
       knownOrderIdsRef.current = null;
       return;
@@ -482,8 +585,8 @@ export function AdminDashboard({
 
     setOrdersLoading(true);
     setOrdersError('');
-    const unsub = subscribeOrdersAdmin(
-      (list) => {
+    const unsub = subscribeOrdersAndReviewsAdmin(
+      ({ orders: list, reviewSubmissions: subs }) => {
         const previousIds = knownOrderIdsRef.current;
         if (previousIds !== null) {
           const arrivals = list.filter((o) => !previousIds.has(o.id));
@@ -505,7 +608,7 @@ export function AdminDashboard({
               brandName: brandNameRef.current,
               onFocus: () => {
                 setOrderStatusFilter('new');
-                onTabChange('orders');
+                onTabChangeRef.current('orders');
                 setUnseenNewCount(0);
               },
             });
@@ -513,26 +616,31 @@ export function AdminDashboard({
         }
         knownOrderIdsRef.current = new Set(list.map((o) => o.id));
         setOrders(list);
+        setReviewSubmissions(subs);
         setOrdersLoading(false);
       },
       (err) => {
-        setOrdersError(err.message || 'تعذّر الاتصال بسجل الطلبات.');
+        setOrdersError(
+          formatFriendlyFirestoreError(
+            err.message,
+            'تعذّر الاتصال بسجل الطلبات.'
+          )
+        );
         setOrdersLoading(false);
       }
     );
 
     return unsub;
-  }, [authReady, isAdmin, user, onTabChange]);
+  }, [authReady, isAdmin, user]);
 
-  // Load products, promos, costs, shipping zones, payment methods, and admins once when admin signs in
+  // Load products/promos/reviews (1 single collection scan), shipping zones, payment methods, and admins once when admin signs in
   useEffect(() => {
     if (!authReady || !isAdmin || !user) return;
-    loadProducts();
-    loadPromos();
+    loadProductsBundle();
     loadShippingZones();
     loadPayments();
     loadAdmins();
-  }, [authReady, isAdmin, user, loadProducts, loadPromos, loadShippingZones, loadPayments, loadAdmins]);
+  }, [authReady, isAdmin, user, loadProductsBundle, loadShippingZones, loadPayments, loadAdmins]);
 
   // Automatically backfill missing public tracking records for older orders
   useEffect(() => {
@@ -549,8 +657,7 @@ export function AdminDashboard({
     setRefreshing(true);
     try {
       await Promise.all([
-        loadProducts(),
-        loadPromos(),
+        loadProductsBundle(),
         loadShippingZones(),
         loadPayments(),
         loadAdmins(),
@@ -634,22 +741,16 @@ export function AdminDashboard({
   const currentMeta =
     visibleNavItems.find((item) => item.key === effectiveTab) ?? visibleNavItems[0];
 
+  const pendingReviewsCount = reviewSubmissions.filter((s) => s.status === 'new').length;
+
   const getTabCount = (key: AdminTab): number | null => {
     if (key === 'orders') return newOrdersCount > 0 ? newOrdersCount : null;
     if (key === 'products') return adminProducts.length > 0 ? adminProducts.length : null;
     if (key === 'promos') return adminPromos.filter((p) => p.active).length > 0 ? adminPromos.filter((p) => p.active).length : null;
+    if (key === 'reviews') return pendingReviewsCount > 0 ? pendingReviewsCount : null;
     if (key === 'shipping') return shippingZones.length > 0 ? shippingZones.length : null;
     return null;
   };
-
-  const mobileGridCols =
-    visibleNavItems.length <= 3
-      ? 'grid-cols-3'
-      : visibleNavItems.length === 4
-        ? 'grid-cols-4'
-        : visibleNavItems.length === 5
-          ? 'grid-cols-5'
-          : 'grid-cols-6';
 
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white flex">
@@ -657,53 +758,91 @@ export function AdminDashboard({
       <aside className="hidden lg:flex lg:flex-col lg:w-64 xl:w-72 shrink-0 sticky top-0 h-screen bg-[#0F0F12] border-l border-white/[0.08]">
         <div className="h-16 px-5 flex items-center gap-3 border-b border-white/[0.07]">
           <BrandLogo size={34} />
-          <span className="text-base font-extrabold text-white whitespace-nowrap">
-            الجوكر <span className="text-[#FF6A13]">برنت</span>
+          <span className="text-base font-extrabold text-white whitespace-nowrap truncate">
+            {(() => {
+              const { first, accent } = splitBrandName(siteConfig.brandName);
+              return (
+                <>
+                  {first && <>{first} </>}
+                  <span className="text-[#FF6A13]">{accent}</span>
+                </>
+              );
+            })()}
           </span>
         </div>
 
         <nav
           aria-label="أقسام لوحة التحكم"
-          className="flex-1 p-3.5 space-y-1.5 overflow-y-auto"
+          className="flex-1 p-3 space-y-3.5 overflow-y-auto sidebar-scroll"
         >
-          {visibleNavItems.map((item) => {
-            const Icon = item.icon;
-            const active = effectiveTab === item.key;
-            const count = getTabCount(item.key);
-            const highlightCount = item.key === 'orders' && newOrdersCount > 0;
+          {NAV_GROUPS.map((group) => {
+            const items = visibleNavItems.filter((item) => item.group === group.key);
+            if (items.length === 0) return null;
             return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => handleSelectTab(item.key)}
-                className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-sm font-bold transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[#FF6A13] text-white'
-                    : 'text-white/70 hover:text-white hover:bg-white/[0.05]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon
-                    className={`w-[18px] h-[18px] shrink-0 ${
-                      active ? 'text-white' : 'text-white/50'
-                    }`}
-                  />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {count !== null && (
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold tabular-nums ${
-                      active
-                        ? 'bg-black/20 text-white'
-                        : highlightCount
-                          ? 'bg-[#FF6A13]/20 text-[#FF8A3D]'
-                          : 'bg-white/[0.06] text-white/55'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
-              </button>
+              <div key={group.key} className="space-y-1">
+                <p className="px-3 pb-0.5 text-[10px] font-extrabold text-white/40 tracking-wide">
+                  {group.title}
+                </p>
+                {items.map((item) => {
+                  const Icon = item.icon;
+                  const active = effectiveTab === item.key;
+                  const count = getTabCount(item.key);
+                  const highlightCount =
+                    (item.key === 'orders' && newOrdersCount > 0) ||
+                    (item.key === 'reviews' && pendingReviewsCount > 0);
+                  const showMaintDot =
+                    item.key === 'settings' && isAdminMaintenanceActive(adminMaintenance);
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => handleSelectTab(item.key)}
+                      aria-current={active ? 'page' : undefined}
+                      className={`relative w-full min-h-[40px] px-3.5 py-2 rounded-xl flex items-center justify-between gap-2 text-[13px] font-bold transition-all whitespace-nowrap overflow-hidden ${
+                        active
+                          ? 'bg-gradient-to-l from-[#FF6A13]/22 via-[#FF6A13]/12 to-transparent border border-[#FF6A13]/45 text-white shadow-[0_6px_20px_-10px_rgba(255,106,19,0.55)]'
+                          : 'border border-transparent text-white/70 hover:text-white hover:bg-white/[0.04]'
+                      }`}
+                    >
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute right-0 top-1.5 bottom-1.5 w-[3px] rounded-l-full bg-[#FF6A13] shadow-[0_0_10px_#FF6A13]"
+                        />
+                      )}
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon
+                          className={`w-[17px] h-[17px] shrink-0 transition-colors ${
+                            active ? 'text-[#FF6A13]' : 'text-white/45'
+                          }`}
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        {showMaintDot && (
+                          <span
+                            aria-label="وضع الصيانة مفعّل"
+                            className="w-2 h-2 rounded-full bg-amber-400"
+                          />
+                        )}
+                        {count !== null && (
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold tabular-nums ${
+                              active
+                                ? 'bg-[#FF6A13] text-white'
+                                : highlightCount
+                                  ? 'bg-[#FF6A13]/20 text-[#FF8A3D]'
+                                  : 'bg-white/[0.06] text-white/55'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
 
@@ -964,6 +1103,33 @@ export function AdminDashboard({
 
         {/* Scrollable Content */}
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-6 pb-24 lg:pb-12 space-y-5 sm:space-y-6">
+          {/* Active Admin Maintenance Banner */}
+          {isAdminMaintenanceActive(adminMaintenance) && (
+            <div className="rounded-2xl border bg-amber-950/35 border-amber-500/45 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Wrench className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-0.5 text-xs sm:text-sm text-amber-100">
+                  <p className="font-extrabold">
+                    وضع الصيانة مفعّل حاليًا للزوار
+                  </p>
+                  <p className="text-xs opacity-85">
+                    الزوار يشاهدون شاشة الصيانة الآن، ولوحة التحكم مفتوحة لك لإدارة الطلبات أو فتح المتجر في أي وقت.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsSubTab('maintenance');
+                  handleSelectTab('settings');
+                }}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1A1200] text-xs font-extrabold whitespace-nowrap shrink-0 transition-colors"
+              >
+                التحكم في الصيانة
+              </button>
+            </div>
+          )}
+
           {/* Subscription Expiry / Renewal Warning Banner */}
           {(subStatus.isExpiringSoon || subStatus.isExpired) && (
             <div
@@ -1120,6 +1286,17 @@ export function AdminDashboard({
             />
           )}
 
+          {effectiveTab === 'reviews' && (
+            <AdminReviewsTab
+              submissions={reviewSubmissions}
+              published={publishedReviews}
+              products={adminProducts}
+              loading={reviewsLoading}
+              onReloadPublished={loadPublishedReviews}
+              onNotify={notify}
+            />
+          )}
+
           {effectiveTab === 'shipping' && shippingEnabled && (
             <AdminShippingTab
               zones={shippingZones}
@@ -1137,9 +1314,13 @@ export function AdminDashboard({
             />
           )}
 
+          {effectiveTab === 'branding' && (
+            <AdminBrandingTab onNotify={notify} />
+          )}
+
           {effectiveTab === 'settings' && (
             <div className="space-y-5">
-              <div className="inline-flex p-1 rounded-xl bg-[#141417] border border-white/10 gap-1">
+              <div className="inline-flex flex-wrap p-1 rounded-xl bg-[#141417] border border-white/10 gap-1">
                 <button
                   type="button"
                   onClick={() => setSettingsSubTab('payments')}
@@ -1151,6 +1332,21 @@ export function AdminDashboard({
                 >
                   <CreditCard className="w-4 h-4" />
                   <span>طرق الدفع</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsSubTab('maintenance')}
+                  className={`min-h-[40px] inline-flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+                    settingsSubTab === 'maintenance'
+                      ? 'bg-[#FF6A13] text-white'
+                      : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  <Wrench className="w-4 h-4" />
+                  <span>وضع الصيانة</span>
+                  {isAdminMaintenanceActive(adminMaintenance) && (
+                    <span className="w-2 h-2 rounded-full bg-amber-400" />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -1173,6 +1369,8 @@ export function AdminDashboard({
                   onReload={loadPayments}
                   onNotify={notify}
                 />
+              ) : settingsSubTab === 'maintenance' ? (
+                <AdminMaintenanceCard onNotify={notify} />
               ) : (
                 <AdminAdminsTab
                   admins={adminEmails}
@@ -1198,21 +1396,32 @@ export function AdminDashboard({
         </main>
       </div>
 
-      {/* Mobile Fixed Bottom Tab Navigation (64px + safe-area) */}
+      {/* Mobile Fixed Bottom Tab Navigation (4 Primary Tabs + Grouped "More" Menu) */}
       <nav
         aria-label="تنقل لوحة التحكم على الموبايل"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0F0F12]/95 backdrop-blur-md border-t border-white/[0.09] pb-safe"
       >
-        <div className={`grid ${mobileGridCols} h-16 items-center`}>
-          {visibleNavItems.map((item) => {
+        <div className="grid grid-cols-5 h-16 items-center">
+          {MOBILE_PRIMARY_TABS.map((key) => {
+            const item = visibleNavItems.find((i) => i.key === key);
+            if (!item) return null;
             const Icon = item.icon;
-            const active = effectiveTab === item.key;
-            const showNewBadge = item.key === 'orders' && newOrdersCount > 0;
+            const active = effectiveTab === item.key && !mobileMoreOpen;
+            const badgeCount =
+              item.key === 'orders'
+                ? newOrdersCount
+                : item.key === 'reviews'
+                  ? pendingReviewsCount
+                  : 0;
+            const showNewBadge = badgeCount > 0;
             return (
               <button
                 key={item.key}
                 type="button"
-                onClick={() => handleSelectTab(item.key)}
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  handleSelectTab(item.key);
+                }}
                 aria-current={active ? 'page' : undefined}
                 className={`relative h-full flex flex-col items-center justify-center gap-1 transition-colors ${
                   active
@@ -1224,18 +1433,154 @@ export function AdminDashboard({
                   <Icon className="w-[21px] h-[21px]" strokeWidth={active ? 2.4 : 1.9} />
                   {showNewBadge && (
                     <span className="absolute -top-1.5 -left-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FF6A13] text-white text-[10px] font-extrabold leading-[18px] text-center tabular-nums">
-                      {newOrdersCount > 99 ? '99+' : newOrdersCount}
+                      {badgeCount > 99 ? '99+' : badgeCount}
                     </span>
                   )}
                 </span>
-                <span className="text-[10px] sm:text-[11px] font-bold leading-none whitespace-nowrap">
+                <span className="text-[11px] font-bold leading-none whitespace-nowrap">
                   {item.mobileLabel}
                 </span>
               </button>
             );
           })}
+
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen((prev) => !prev)}
+            aria-expanded={mobileMoreOpen}
+            className={`relative h-full flex flex-col items-center justify-center gap-1 transition-colors ${
+              mobileMoreOpen || !MOBILE_PRIMARY_TABS.includes(effectiveTab)
+                ? 'text-[#FF6A13]'
+                : 'text-white/55 hover:text-white/85'
+            }`}
+          >
+            <span className="relative">
+              <LayoutGrid
+                className="w-[21px] h-[21px]"
+                strokeWidth={mobileMoreOpen || !MOBILE_PRIMARY_TABS.includes(effectiveTab) ? 2.4 : 1.9}
+              />
+              {isAdminMaintenanceActive(adminMaintenance) && (
+                <span className="absolute -top-0.5 -left-1 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-[#0F0F12]" />
+              )}
+            </span>
+            <span className="text-[11px] font-bold leading-none whitespace-nowrap">
+              المزيد
+            </span>
+          </button>
         </div>
       </nav>
+
+      {/* Mobile Grouped "More" Drawer Sheet */}
+      {mobileMoreOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-black/70 backdrop-blur-sm"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-label="كل أقسام لوحة التحكم"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-h-[82vh] overflow-y-auto sidebar-scroll rounded-t-3xl bg-[#111115] border-t border-white/15 p-5 pb-8 space-y-5 text-right"
+          >
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+              <div>
+                <h2 className="text-base font-extrabold text-white">كل أقسام لوحة التحكم</h2>
+                <p className="text-[11px] text-white/50">اختر القسم المطلوب مباشرة</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                aria-label="إغلاق القائمة"
+                className="w-9 h-9 rounded-xl bg-white/[0.06] text-white/75 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {NAV_GROUPS.map((group) => {
+              const items = visibleNavItems.filter((i) => i.group === group.key);
+              if (items.length === 0) return null;
+              return (
+                <div key={group.key} className="space-y-2">
+                  <p className="text-[11px] font-extrabold text-white/45 px-1">
+                    {group.title}
+                  </p>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {items.map((item) => {
+                      const Icon = item.icon;
+                      const active = effectiveTab === item.key;
+                      const count = getTabCount(item.key);
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => {
+                            setMobileMoreOpen(false);
+                            handleSelectTab(item.key);
+                          }}
+                          className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 border transition-colors ${
+                            active
+                              ? 'bg-[#FF6A13]/15 border-[#FF6A13] text-white'
+                              : 'bg-[#18181D] border-white/[0.07] text-white/85'
+                          }`}
+                        >
+                          <span className="flex items-center gap-3 min-w-0">
+                            <Icon
+                              className={`w-5 h-5 shrink-0 ${
+                                active ? 'text-[#FF6A13]' : 'text-white/55'
+                              }`}
+                            />
+                            <span className="text-right min-w-0">
+                              <span className="block text-sm font-bold truncate">
+                                {item.label}
+                              </span>
+                              <span className="block text-[11px] text-white/45 truncate">
+                                {item.description}
+                              </span>
+                            </span>
+                          </span>
+                          {count !== null && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#FF6A13]/20 text-[#FF8A3D] text-xs font-extrabold tabular-nums shrink-0">
+                              {count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+
+            <div className="pt-3 border-t border-white/[0.08] grid grid-cols-2 gap-2">
+              {trackEnabled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    onOpenTrack();
+                  }}
+                  className="min-h-[42px] px-3 rounded-xl bg-white/[0.05] text-xs font-bold text-white/80 inline-flex items-center justify-center gap-1.5"
+                >
+                  <Search className="w-4 h-4 text-white/50" />
+                  <span>تتبع الطلب</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  onBackHome();
+                }}
+                className="min-h-[42px] px-3 rounded-xl bg-white/[0.05] text-xs font-bold text-white/80 inline-flex items-center justify-center gap-1.5"
+              >
+                <ExternalLink className="w-4 h-4 text-white/50" />
+                <span>عرض المتجر</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Live New Order Alert Banner */}
       {newOrderBanner && (

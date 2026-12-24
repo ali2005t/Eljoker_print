@@ -1,12 +1,18 @@
 import { CheckCircle2 } from 'lucide-react';
-import { IMAGES, VEST_HIGHLIGHTS, buildWhatsAppUrl } from '../data/catalog';
+import { IMAGES, VEST_HIGHLIGHTS } from '../data/catalog';
+import { useStore } from '../context/StoreContext';
+import { buildDynamicWhatsAppUrl, sanitizeImageUrl } from '../types/store';
 import { Reveal } from './Reveal';
 import { SafeImage } from './SafeImage';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 export function SafetyVests() {
-  const quoteUrl = buildWhatsAppUrl(
-    'السلام عليكم، أريد طلب عرض سعر لفيستات أمن صناعي مطبوعة وتجهيز شركة/مصنع.'
+  const { storeSections, siteConfig } = useStore();
+  const sec = storeSections.vests;
+  const imgSrc = sanitizeImageUrl(sec.imageUrl, IMAGES.safetyVests);
+  const quoteUrl = buildDynamicWhatsAppUrl(
+    siteConfig.whatsappLocal,
+    `السلام عليكم، أريد طلب عرض سعر لفيستات أمن صناعي مطبوعة وتجهيز شركة/مصنع من ${siteConfig.brandName}.`
   );
 
   return (
@@ -18,13 +24,16 @@ export function SafetyVests() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
           <Reveal direction="right" className="lg:col-span-6 flex flex-col justify-center">
             <h2 className="text-3xl sm:text-4xl font-extrabold text-white leading-[1.28]">
-              جهّز شركتك أو مصنعك{' '}
-              <span className="text-[#FF6A13]">بالكامل</span>
+              {sec.titlePrefix && <>{sec.titlePrefix} </>}
+              {sec.titleHighlight && (
+                <span className="text-[#FF6A13]">{sec.titleHighlight}</span>
+              )}
             </h2>
-            <p className="mt-4 text-base sm:text-lg text-white/75 leading-relaxed">
-              فيستات أمن صناعي مطبوعة ومجهزة للعمال والمشرفين والمهندسين، مع
-              طباعة لوجو شركتك بوضوح وثبات عالي في اللون.
-            </p>
+            {sec.description && (
+              <p className="mt-4 text-base sm:text-lg text-white/75 leading-relaxed">
+                {sec.description}
+              </p>
+            )}
 
             <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
               {VEST_HIGHLIGHTS.map((item) => (
@@ -50,24 +59,26 @@ export function SafetyVests() {
               ))}
             </div>
 
-            <div className="mt-8 flex flex-wrap items-center gap-4">
-              <a
-                href={quoteUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[50px] inline-flex items-center justify-center gap-2.5 px-7 py-3 rounded-lg bg-[#FF6A13] hover:bg-[#E55A0A] text-white font-bold text-base transition-colors whitespace-nowrap"
-              >
-                <WhatsAppIcon className="w-5 h-5 shrink-0" />
-                <span>اطلب عرض سعر</span>
-              </a>
-            </div>
+            {sec.ctaLabel && (
+              <div className="mt-8 flex flex-wrap items-center gap-4">
+                <a
+                  href={quoteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[50px] inline-flex items-center justify-center gap-2.5 px-7 py-3 rounded-lg bg-[#FF6A13] hover:bg-[#E55A0A] text-white font-bold text-base transition-colors whitespace-nowrap"
+                >
+                  <WhatsAppIcon className="w-5 h-5 shrink-0" />
+                  <span>{sec.ctaLabel}</span>
+                </a>
+              </div>
+            )}
           </Reveal>
 
           <Reveal delayMs={80} className="lg:col-span-6">
             <div className="h-full rounded-2xl overflow-hidden border border-white/10 bg-[#141417]">
               <SafeImage
-                src={IMAGES.safetyVests}
-                alt="فيستات أمن صناعي عاكسة للعمال والمشرفين والمهندسين جاهزة لطباعة اللوجو"
+                src={imgSrc}
+                alt={`فيستات أمن صناعي عاكسة للعمال والمشرفين والمهندسين من ${siteConfig.brandName}`}
                 loading="lazy"
                 className="w-full h-full min-h-[300px] lg:min-h-[420px] object-cover"
               />
@@ -78,3 +89,4 @@ export function SafetyVests() {
     </section>
   );
 }
+

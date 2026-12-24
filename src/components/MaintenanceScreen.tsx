@@ -1,6 +1,8 @@
-import { Headphones, Wrench } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Clock, Headphones, Wrench } from 'lucide-react';
 import {
   buildDynamicWhatsAppUrl,
+  parseMaintenanceEndMs,
   type SiteConfig,
 } from '../types/store';
 import { BrandLogo } from './BrandLogo';
@@ -9,6 +11,10 @@ import { WhatsAppIcon } from './WhatsAppIcon';
 interface MaintenanceScreenProps {
   config: SiteConfig;
   isSubscriptionLocked?: boolean;
+  endsAt?: string;
+  customMessage?: string;
+  customReturnNote?: string;
+  onExpire?: () => void;
 }
 
 function ServerDownCartoon() {
@@ -293,7 +299,55 @@ function ServerDownCartoon() {
 export function MaintenanceScreen({
   config,
   isSubscriptionLocked = false,
+  endsAt = '',
+  customMessage,
+  customReturnNote,
+  onExpire,
 }: MaintenanceScreenProps) {
+  const targetMs = parseMaintenanceEndMs(endsAt);
+  const [remainingMs, setRemainingMs] = useState<number | null>(() =>
+    targetMs !== null ? Math.max(0, targetMs - Date.now()) : null
+  );
+
+  useEffect(() => {
+    if (targetMs === null) {
+      setRemainingMs(null);
+      return;
+    }
+    const tick = () => {
+      const diff = Math.max(0, targetMs - Date.now());
+      setRemainingMs(diff);
+      if (diff === 0 && onExpire) {
+        onExpire();
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [targetMs, onExpire]);
+
+  const formattedReturnTime =
+    targetMs !== null
+      ? new Intl.DateTimeFormat('ar-EG', {
+          dateStyle: 'full',
+          timeStyle: 'short',
+        }).format(new Date(targetMs))
+      : '';
+
+  const countdownParts =
+    remainingMs !== null && remainingMs > 0
+      ? (() => {
+          const totalSec = Math.floor(remainingMs / 1000);
+          const days = Math.floor(totalSec / 86400);
+          const hours = Math.floor((totalSec % 86400) / 3600);
+          const minutes = Math.floor((totalSec % 3600) / 60);
+          const seconds = totalSec % 60;
+          return { days, hours, minutes, seconds };
+        })()
+      : null;
+
+  const displayMessage = (customMessage ?? config.maintenanceMessage).trim();
+  const displayReturnNote = (customReturnNote ?? config.maintenanceReturnNote).trim();
 
   const waUrl = buildDynamicWhatsAppUrl(
     config.whatsappLocal,
@@ -414,13 +468,50 @@ export function MaintenanceScreen({
         </div>
 
         <div className="space-y-2.5 text-sm sm:text-base text-white/75 leading-relaxed">
-          <p>{config.maintenanceMessage}</p>
-          {config.maintenanceReturnNote && (
+          <p>{displayMessage}</p>
+          {displayReturnNote && (
             <p className="text-xs sm:text-sm text-white/55">
-              {config.maintenanceReturnNote}
+              {displayReturnNote}
             </p>
           )}
         </div>
+
+        {countdownParts && (
+          <div className="rounded-2xl bg-[#0B0B0D]/90 border border-[#FF6A13]/30 p-4 space-y-3">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#FF8A3D]">
+              <Clock className="w-3.5 h-3.5" />
+              <span>الوقت المتبقي للعودة التلقائية</span>
+            </div>
+            <div
+              dir="ltr"
+              className="grid grid-cols-4 gap-2 text-center"
+            >
+              {[
+                { label: 'يوم', val: countdownParts.days },
+                { label: 'ساعة', val: countdownParts.hours },
+                { label: 'دقيقة', val: countdownParts.minutes },
+                { label: 'ثانية', val: countdownParts.seconds },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="rounded-xl bg-[#141417] border border-white/[0.08] py-2.5 px-1"
+                >
+                  <p className="text-xl sm:text-2xl font-black text-white tabular-nums leading-none">
+                    {String(item.val).padStart(2, '0')}
+                  </p>
+                  <p className="mt-1 text-[10px] font-bold text-white/50">
+                    {item.label}
+                  </p>
+                </div>
+              ))}
+            </div>
+            {formattedReturnTime && (
+              <p className="text-[11px] font-semibold text-white/55">
+                موعد العودة المتوقع: <span className="text-white/85">{formattedReturnTime}</span>
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
           {config.whatsappLocal && (

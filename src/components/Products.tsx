@@ -1,7 +1,8 @@
+import { useEffect, useState } from 'react';
 import { ArrowUpLeft } from 'lucide-react';
 import { IMAGES, buildWhatsAppUrl } from '../data/catalog';
 import { useStore } from '../context/StoreContext';
-import { formatEgp } from '../types/store';
+import { buildAllCategories, formatEgp } from '../types/store';
 import { ProductVisual } from './ProductVisual';
 import { Reveal } from './Reveal';
 import { SafeImage } from './SafeImage';
@@ -12,7 +13,31 @@ interface ProductsProps {
 }
 
 export function Products({ onSelectProduct }: ProductsProps) {
-  const { products, siteConfig } = useStore();
+  const { products, categories: savedCategories, siteConfig } = useStore();
+  const [activeCategory, setActiveCategory] = useState<string>('__all__');
+
+  const productCategoryNames = buildAllCategories(
+    savedCategories,
+    products.map((p) => p.category)
+  ).filter((cat) =>
+    products.some((p) => (p.category || '').trim() === cat)
+  );
+
+  const showCategoryTabs = productCategoryNames.length >= 2;
+
+  useEffect(() => {
+    if (
+      activeCategory !== '__all__' &&
+      !productCategoryNames.includes(activeCategory)
+    ) {
+      setActiveCategory('__all__');
+    }
+  }, [activeCategory, productCategoryNames]);
+
+  const visibleProducts =
+    !showCategoryTabs || activeCategory === '__all__'
+      ? products
+      : products.filter((p) => (p.category || '').trim() === activeCategory);
 
   return (
     <section
@@ -21,7 +46,7 @@ export function Products({ onSelectProduct }: ProductsProps) {
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <Reveal>
-          <div className="max-w-2xl mb-10 sm:mb-12">
+          <div className="max-w-2xl mb-8 sm:mb-10">
             <h2 className="text-3xl sm:text-4xl font-extrabold text-white leading-tight">
               <span className="text-[#FF6A13]">منتجاتنا</span>
             </h2>
@@ -32,8 +57,71 @@ export function Products({ onSelectProduct }: ProductsProps) {
           </div>
         </Reveal>
 
+        {showCategoryTabs && (
+          <div
+            role="tablist"
+            aria-label="تصنيفات المنتجات"
+            className="mb-8 flex flex-wrap items-center gap-2"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeCategory === '__all__'}
+              onClick={() => setActiveCategory('__all__')}
+              className={`min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+                activeCategory === '__all__'
+                  ? 'bg-[#FF6A13] text-white shadow-[0_8px_20px_-8px_rgba(255,106,19,0.7)]'
+                  : 'bg-[#141417] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
+              }`}
+            >
+              <span>الكل</span>
+              <span
+                className={`text-[11px] font-extrabold tabular-nums px-1.5 py-0.5 rounded-md ${
+                  activeCategory === '__all__'
+                    ? 'bg-black/20 text-white'
+                    : 'bg-white/[0.06] text-white/60'
+                }`}
+              >
+                {products.length}
+              </span>
+            </button>
+
+            {productCategoryNames.map((cat) => {
+              const count = products.filter(
+                (p) => (p.category || '').trim() === cat
+              ).length;
+              const isSelected = activeCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => setActiveCategory(cat)}
+                  className={`min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+                    isSelected
+                      ? 'bg-[#FF6A13] text-white shadow-[0_8px_20px_-8px_rgba(255,106,19,0.7)]'
+                      : 'bg-[#141417] text-white/80 border border-white/10 hover:border-[#FF6A13]/60 hover:text-white'
+                  }`}
+                >
+                  <span>{cat}</span>
+                  <span
+                    className={`text-[11px] font-extrabold tabular-nums px-1.5 py-0.5 rounded-md ${
+                      isSelected
+                        ? 'bg-black/20 text-white'
+                        : 'bg-white/[0.06] text-white/60'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-          {products.map((product, index) => {
+          {visibleProducts.map((product, index) => {
             const Icon = product.icon;
             const quickWhatsAppUrl = buildWhatsAppUrl(
               `أريد الاستفسار عن: ${product.name}`

@@ -637,7 +637,7 @@ export function buildMergedOptionVariants(
 
 export const PROMO_BANNER_CATEGORY = '__promo_banner__';
 export type PromoBannerTone = 'orange' | 'emerald' | 'rose' | 'sky' | 'gold';
-export type PromoBannerPlacement = 'hero' | 'top' | 'both';
+export type PromoBannerPlacement = 'hero' | 'top' | 'both' | 'none';
 
 export interface PromoBannerRecord {
   id: string;
@@ -682,6 +682,74 @@ export function isPromoExpired(expiresAt: string): boolean {
   return end.getTime() < Date.now();
 }
 
+export const LAST_COUPON_STORAGE_KEY = 'joker_last_coupon';
+
+export function normalizeCouponCode(raw: string): string {
+  return toLatinDigits(raw || '')
+    .replace(/\s+/g, '')
+    .trim()
+    .toUpperCase();
+}
+
+export function getActiveCouponPromos(
+  banners: PromoBannerRecord[]
+): PromoBannerRecord[] {
+  const seen = new Set<string>();
+  const result: PromoBannerRecord[] = [];
+  for (const banner of banners) {
+    if (!banner.active || isPromoExpired(banner.expiresAt)) continue;
+    if (banner.placement === 'none') continue;
+    const pct = Math.min(100, Math.round(Number(banner.discountPercent) || 0));
+    const code = normalizeCouponCode(banner.couponCode);
+    if (!code || pct <= 0 || seen.has(code)) continue;
+    seen.add(code);
+    result.push({
+      ...banner,
+      couponCode: code,
+      discountPercent: pct,
+    });
+  }
+  return result;
+}
+
+export function findValidPromoByCoupon(
+  banners: PromoBannerRecord[],
+  rawCode: string
+): PromoBannerRecord | null {
+  const clean = normalizeCouponCode(rawCode);
+  if (!clean) return null;
+  const match = banners.find((b) => {
+    if (!b.active || isPromoExpired(b.expiresAt)) return false;
+    if ((Number(b.discountPercent) || 0) <= 0) return false;
+    return normalizeCouponCode(b.couponCode) === clean;
+  });
+  if (!match) return null;
+  return {
+    ...match,
+    couponCode: normalizeCouponCode(match.couponCode),
+    discountPercent: Math.min(100, Math.round(Number(match.discountPercent) || 0)),
+  };
+}
+
+export function calculateCouponDiscount(
+  subtotal: number,
+  discountPercent: number
+): { discountAmount: number; discountedSubtotal: number } {
+  const safeSubtotal = Math.max(0, Number(subtotal) || 0);
+  const pct = Math.max(0, Math.min(100, Number(discountPercent) || 0));
+  if (safeSubtotal <= 0 || pct <= 0) {
+    return { discountAmount: 0, discountedSubtotal: safeSubtotal };
+  }
+  const discountAmount = Math.min(
+    safeSubtotal,
+    Math.round(safeSubtotal * (pct / 100))
+  );
+  return {
+    discountAmount,
+    discountedSubtotal: Math.max(0, safeSubtotal - discountAmount),
+  };
+}
+
 export function promoDocToBanner(docData: FirestoreProductDoc): PromoBannerRecord {
   const rawTone = (docData.optionLabels?.[0] || 'orange').trim();
   const tone: PromoBannerTone =
@@ -691,7 +759,9 @@ export function promoDocToBanner(docData: FirestoreProductDoc): PromoBannerRecor
   const ctaUrl = sanitizePromoUrl(docData.optionLabels?.[1] || '');
   const rawPlacement = (docData.optionLabels?.[2] || 'both').trim();
   const placement: PromoBannerPlacement =
-    rawPlacement === 'hero' || rawPlacement === 'top' ? rawPlacement : 'both';
+    rawPlacement === 'hero' || rawPlacement === 'top' || rawPlacement === 'none'
+      ? rawPlacement
+      : 'both';
 
   const couponCode = (docData.specs?.[0] || '').trim().slice(0, 40);
   const expiresAt = (docData.specs?.[1] || '').trim().slice(0, 20);
@@ -717,3 +787,329 @@ export function promoDocToBanner(docData: FirestoreProductDoc): PromoBannerRecor
 }
 
 export type IconLookup = LucideIcon;
+
+export const SITE_CONTENT_CATEGORY = '__site_content__';
+export const HERO_CONTENT_DOC_ID = 'site-hero-content';
+export const ADMIN_MAINTENANCE_DOC_ID = 'site-admin-maintenance';
+
+export function isSiteContentDoc(docData: {
+  id?: string;
+  category?: string;
+}): boolean {
+  return docData.category === SITE_CONTENT_CATEGORY;
+}
+
+export const CUSTOMER_REVIEW_CATEGORY = '__customer_review__';
+export const REVIEW_ORDER_SENTINEL = '__review__';
+export const REVIEW_PRODUCT_ID = 'site-review';
+
+export function isInternalProductDoc(docData: {
+  id?: string;
+  category?: string;
+}): boolean {
+  return (
+    isPromoBannerDoc(docData) ||
+    isSiteContentDoc(docData) ||
+    docData.category === CUSTOMER_REVIEW_CATEGORY
+  );
+}
+
+export interface HeroContentRecord {
+  titlePrefix: string;
+  titleHighlight: string;
+  titleSuffix: string;
+  subtitle: string;
+  primaryCtaLabel: string;
+  secondaryCtaLabel: string;
+  whatsappMessage: string;
+  updatedAt?: unknown;
+}
+
+export const DEFAULT_HERO_CONTENT: HeroContentRecord = {
+  titlePrefix: 'كل ما تحتاجه من',
+  titleHighlight: 'الطباعة والتكريم',
+  titleSuffix: 'في مكان واحد',
+  subtitle:
+    'دروع تكريم وأختام وبانرات وفيستات أمن صناعي ويونيفورم وطباعة لوجو بجودة عالية وألوان ثابتة، وأسعار خاصة للكميات والتوصيل لأي مكان في مصر.',
+  primaryCtaLabel: 'اطلب عبر واتساب',
+  secondaryCtaLabel: 'شاهد المنتجات',
+  whatsappMessage:
+    'السلام عليكم، أريد الاستفسار عن الطباعة ودروع التكريم من الجوكر برنت.',
+};
+
+export function docToHeroContent(docData: FirestoreProductDoc): HeroContentRecord {
+  const opts = docData.optionLabels ?? [];
+  const hasStructured = opts.length >= 3;
+  return {
+    titlePrefix: hasStructured
+      ? (opts[0] ?? '').trim()
+      : DEFAULT_HERO_CONTENT.titlePrefix,
+    titleHighlight: hasStructured
+      ? (opts[1] ?? '').trim()
+      : (docData.name || DEFAULT_HERO_CONTENT.titleHighlight).trim(),
+    titleSuffix: hasStructured
+      ? (opts[2] ?? '').trim()
+      : DEFAULT_HERO_CONTENT.titleSuffix,
+    subtitle: (docData.summary || DEFAULT_HERO_CONTENT.subtitle).trim(),
+    primaryCtaLabel: (
+      docData.priceLabel || DEFAULT_HERO_CONTENT.primaryCtaLabel
+    ).trim(),
+    secondaryCtaLabel: (
+      opts[3] ?? DEFAULT_HERO_CONTENT.secondaryCtaLabel
+    ).trim(),
+    whatsappMessage: (
+      opts[4] || DEFAULT_HERO_CONTENT.whatsappMessage
+    ).trim(),
+    updatedAt: docData.updatedAt,
+  };
+}
+
+export interface AdminMaintenanceRecord {
+  enabled: boolean;
+  message: string;
+  returnNote: string;
+  endsAt: string; // ISO/local datetime string (e.g. "2026-12-25T18:30") or ""
+  updatedAt?: unknown;
+}
+
+export const DEFAULT_ADMIN_MAINTENANCE: AdminMaintenanceRecord = {
+  enabled: false,
+  message: 'نقوم حاليًا بتحديث المنتجات والأسعار وتجهيز عروض جديدة، وسنعود للعمل في أقرب وقت.',
+  returnNote: 'للطلبات العاجلة أو الاستفسارات تواصل معنا مباشرة عبر واتساب.',
+  endsAt: '',
+};
+
+export function parseMaintenanceEndMs(raw?: string): number | null {
+  const clean = (raw || '').trim();
+  if (!clean) return null;
+  const ms = Date.parse(clean);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+export function isAdminMaintenanceActive(
+  record: AdminMaintenanceRecord,
+  nowMs = Date.now()
+): boolean {
+  if (!record.enabled) return false;
+  const endMs = parseMaintenanceEndMs(record.endsAt);
+  if (endMs !== null && nowMs >= endMs) return false;
+  return true;
+}
+
+export function docToAdminMaintenance(
+  docData: FirestoreProductDoc
+): AdminMaintenanceRecord {
+  const flagFromOpt = docData.optionLabels?.[0];
+  const enabled =
+    flagFromOpt === '1'
+      ? true
+      : flagFromOpt === '0'
+        ? false
+        : Number(docData.price) > 0;
+  const endsAt = (docData.optionLabels?.[1] ?? docData.priceLabel ?? '').trim();
+  return {
+    enabled,
+    message: (docData.summary || DEFAULT_ADMIN_MAINTENANCE.message).trim(),
+    returnNote: (docData.details || DEFAULT_ADMIN_MAINTENANCE.returnNote).trim(),
+    endsAt,
+    updatedAt: docData.updatedAt,
+  };
+}
+
+export function toDatetimeLocalValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function splitBrandName(raw?: string): { first: string; accent: string } {
+  const cleaned = (raw || DEFAULT_SITE_CONFIG.brandName).trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { first: 'الجوكر', accent: 'برنت' };
+  if (parts.length === 1) return { first: '', accent: parts[0] };
+  return {
+    first: parts.slice(0, -1).join(' '),
+    accent: parts[parts.length - 1],
+  };
+}
+
+export const BRAND_OVERRIDE_DOC_ID = 'site-brand-override';
+
+export interface BrandOverrideRecord {
+  brandName: string;
+  tagline: string;
+  updatedAt?: unknown;
+}
+
+export const DEFAULT_BRAND_OVERRIDE: BrandOverrideRecord = {
+  brandName: '',
+  tagline: '',
+};
+
+export function docToBrandOverride(
+  docData: FirestoreProductDoc
+): BrandOverrideRecord {
+  return {
+    brandName: (docData.optionLabels?.[0] ?? docData.name ?? '').trim(),
+    tagline: (docData.details ?? '').trim(),
+    updatedAt: docData.updatedAt,
+  };
+}
+
+export type StoreSectionKey = 'workshop' | 'vests' | 'showcase' | 'intro';
+
+export const STORE_SECTION_DOC_IDS: Record<StoreSectionKey, string> = {
+  workshop: 'site-sec-workshop',
+  vests: 'site-sec-vests',
+  showcase: 'site-sec-showcase',
+  intro: 'site-sec-intro',
+};
+
+export interface StoreSectionRecord {
+  key: StoreSectionKey;
+  titlePrefix: string;
+  titleHighlight: string;
+  description: string;
+  ctaLabel: string;
+  imageUrl: string;
+  updatedAt?: unknown;
+}
+
+export const DEFAULT_STORE_SECTIONS: Record<StoreSectionKey, StoreSectionRecord> = {
+  workshop: {
+    key: 'workshop',
+    titlePrefix: 'دقة حفر وطباعة',
+    titleHighlight: 'بثبات واضح',
+    description:
+      'من دروع الكريستال والنحاس والأكريليك لحد الأختام والفيستات والمطبوعات الورقية والقماش، كل قطعة بتطلع متشطبة جاهزة للتسليم.',
+    ctaLabel: 'احجز طلبك الآن',
+    imageUrl: '',
+  },
+  vests: {
+    key: 'vests',
+    titlePrefix: 'جهّز شركتك أو مصنعك',
+    titleHighlight: 'بالكامل',
+    description:
+      'فيستات أمن صناعي مطبوعة ومجهزة للعمال والمشرفين والمهندسين، مع طباعة لوجو شركتك بوضوح وثبات عالي في اللون.',
+    ctaLabel: 'اطلب عرض سعر',
+    imageUrl: '',
+  },
+  showcase: {
+    key: 'showcase',
+    titlePrefix: 'دروع · أختام · فيستات · طباعة شركات',
+    titleHighlight: '',
+    description: 'تشكيلة كاملة من المطبوعات والهدايا التذكارية',
+    ctaLabel: '',
+    imageUrl: '',
+  },
+  intro: {
+    key: 'intro',
+    titlePrefix: 'دروع تكريم · أختام · فيستات أمن صناعي · طباعة شركات',
+    titleHighlight: '',
+    description: 'صورة ونص شاشة المقدمة المتحركة عند دخول الموقع',
+    ctaLabel: '',
+    imageUrl: '',
+  },
+};
+
+export function docToStoreSection(
+  key: StoreSectionKey,
+  docData: FirestoreProductDoc
+): StoreSectionRecord {
+  const def = DEFAULT_STORE_SECTIONS[key];
+  const opts = docData.optionLabels ?? [];
+  return {
+    key,
+    titlePrefix: (opts[0] ?? def.titlePrefix).trim(),
+    titleHighlight: (opts[1] ?? def.titleHighlight).trim(),
+    description: (docData.summary || def.description).trim(),
+    ctaLabel: (docData.priceLabel ?? def.ctaLabel).trim(),
+    imageUrl: (docData.imageUrl ?? '').trim(),
+    updatedAt: docData.updatedAt,
+  };
+}
+
+export const CATEGORIES_DOC_ID = 'site-categories';
+
+export function normalizeCategoryList(rawList: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of rawList) {
+    const clean = (raw || '').trim().slice(0, LIMITS.CATEGORY_MAX);
+    if (
+      !clean ||
+      clean === PROMO_BANNER_CATEGORY ||
+      clean === SITE_CONTENT_CATEGORY
+    ) {
+      continue;
+    }
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(clean);
+  }
+  return result;
+}
+
+export function docToCategories(docData: FirestoreProductDoc): string[] {
+  const lines = (docData.summary || '')
+    .split('\n')
+    .map((s) => s.trim())
+    .filter((l) => Boolean(l) && l !== '__empty_categories__');
+  return normalizeCategoryList([...lines, ...(docData.optionLabels ?? [])]);
+}
+
+export function buildAllCategories(
+  savedCategories: string[],
+  productCategories: Array<string | undefined>
+): string[] {
+  return normalizeCategoryList([
+    ...savedCategories,
+    ...productCategories.filter((c): c is string => Boolean(c && c.trim())),
+  ]);
+}
+
+export interface CustomerReviewRecord {
+  id: string;
+  customerName: string;
+  rating: number; // 1..5
+  comment: string;
+  productName: string;
+  dateLabel: string;
+  submissionOrderId?: string;
+  active: boolean;
+  sortOrder: number;
+  updatedAt?: unknown;
+}
+
+export function isReviewOrderDoc(order: {
+  variantLabel?: string;
+  productId?: string;
+}): boolean {
+  return (
+    order.variantLabel === REVIEW_ORDER_SENTINEL ||
+    order.productId === REVIEW_PRODUCT_ID
+  );
+}
+
+export function reviewDocToRecord(
+  docData: FirestoreProductDoc
+): CustomerReviewRecord {
+  const rawRating = Math.round(Number(docData.price) || 5);
+  const rating = Math.max(1, Math.min(5, rawRating));
+  return {
+    id: docData.id,
+    customerName: (docData.name || 'عميل الجوكر برنت').trim(),
+    rating,
+    comment: (docData.summary || '').trim(),
+    productName: (docData.details || '').trim(),
+    dateLabel: (docData.priceLabel || docData.optionLabels?.[0] || '').trim(),
+    submissionOrderId: (docData.optionLabels?.[1] || '').trim() || undefined,
+    active: Boolean(docData.active),
+    sortOrder: Number(docData.sortOrder) || 1,
+    updatedAt: docData.updatedAt,
+  };
+}
+
+
+
+

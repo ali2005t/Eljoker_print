@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { IMAGES } from '../data/catalog';
+import { useStore } from '../context/StoreContext';
+import { sanitizeImageUrl, splitBrandName } from '../types/store';
 import { BrandLogo } from './BrandLogo';
 
 interface IntroMotionProps {
@@ -19,6 +21,10 @@ const FLOATING_DIAMONDS = [
 ] as const;
 
 export function IntroMotion({ onFinish, forcePlayKey = 0 }: IntroMotionProps) {
+  const { siteConfig, storeSections } = useStore();
+  const introSec = storeSections.intro;
+  const introImg = sanitizeImageUrl(introSec.imageUrl, IMAGES.jokerSuitIntro);
+  const brandParts = splitBrandName(siteConfig.brandName);
   const [phase, setPhase] = useState<'playing' | 'exiting' | 'done'>('playing');
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -67,7 +73,7 @@ export function IntroMotion({ onFinish, forcePlayKey = 0 }: IntroMotionProps) {
 
   return (
     <div
-      aria-label="مقدمة الجوكر برنت"
+      aria-label={`مقدمة ${siteConfig.brandName}`}
       className={`fixed inset-0 z-[100] flex flex-col items-center justify-end bg-[#0B0B0D] overflow-hidden select-none intro-overlay ${
         phase === 'exiting' ? 'intro-overlay-exit' : ''
       }`}
@@ -79,8 +85,8 @@ export function IntroMotion({ onFinish, forcePlayKey = 0 }: IntroMotionProps) {
           className="absolute inset-0 overflow-hidden bg-[#0B0B0D]"
         >
           <img
-            src={IMAGES.jokerSuitIntro}
-            alt="شخصية الجوكر برنت ببدلة سوداء وربطة عنق برتقالية"
+            src={introImg}
+            alt={`مقدمة ${siteConfig.brandName}`}
             loading="eager"
             decoding="sync"
             referrerPolicy="no-referrer"
@@ -157,12 +163,13 @@ export function IntroMotion({ onFinish, forcePlayKey = 0 }: IntroMotionProps) {
         <div className="flex items-center gap-3.5 intro-lockup-reveal">
           <BrandLogo size={62} />
           <h2 className="text-4xl sm:text-6xl font-extrabold text-white tracking-tight drop-shadow-[0_6px_28px_rgba(0,0,0,0.85)]">
-            الجوكر <span className="text-[#FF6A13]">برنت</span>
+            {brandParts.first && <>{brandParts.first} </>}
+            <span className="text-[#FF6A13]">{brandParts.accent}</span>
           </h2>
         </div>
 
         <p className="mt-3 text-sm sm:text-base font-bold text-white/85 intro-subtitle-reveal">
-          دروع تكريم · أختام · فيستات أمن صناعي · طباعة شركات
+          {introSec.titlePrefix || 'دروع تكريم · أختام · فيستات أمن صناعي · طباعة شركات'}
         </p>
 
         <div className="mt-5 w-52 sm:w-64 h-[3px] rounded-full bg-white/15 overflow-hidden">
@@ -173,7 +180,7 @@ export function IntroMotion({ onFinish, forcePlayKey = 0 }: IntroMotionProps) {
           dir="ltr"
           className="mt-2.5 text-xs font-semibold tracking-[0.26em] text-white/60 uppercase intro-domain-reveal"
         >
-          eljoker_print.online
+          {siteConfig.domain || 'eljoker_print.online'}
         </p>
       </div>
 

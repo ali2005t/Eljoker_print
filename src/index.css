@@ -15,6 +15,7 @@
     font-family: var(--font-sans);
     background-color: #0B0B0D;
     color: #FFFFFF;
+    color-scheme: dark;
     scroll-behavior: smooth;
     scroll-padding-top: 88px;
   }
@@ -47,6 +48,52 @@
 
 .pb-safe {
   padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
+}
+
+/* Sleek Dark Custom Scrollbars (replaces bright white native scrollbars) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2C2C34 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #2C2C34;
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: #FF6A13;
+}
+
+.sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 106, 19, 0.25) transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 106, 19, 0.22);
+  border-radius: 9999px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #FF6A13;
 }
 
 /* Scroll Reveal directional variants (compositor-only) */
@@ -1293,3 +1340,266 @@
     transition: none;
   }
 }
+
+/* Order Tracking Animated Cartoon Delivery Timeline */
+@keyframes otRoadDash {
+  from { background-position-x: 0px; }
+  to { background-position-x: -44px; }
+}
+
+@keyframes otCharBob {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes otScooterBounce {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  25% { transform: translateY(-2.5px) rotate(-0.8deg); }
+  50% { transform: translateY(0.5px) rotate(0.4deg); }
+  75% { transform: translateY(-2px) rotate(-0.5deg); }
+}
+
+@keyframes otWheelSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(-360deg); }
+}
+
+@keyframes otPuffOut {
+  0% { opacity: 0.7; transform: translate(0px, 0px) scale(0.5); }
+  100% { opacity: 0; transform: translate(24px, -10px) scale(1.7); }
+}
+
+@keyframes otBubbleFloat {
+  0%, 100% { transform: translateX(-50%) translateY(0px); }
+  50% { transform: translateX(-50%) translateY(-4px); }
+}
+
+@keyframes otWaveHand {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-18deg); }
+  55% { transform: rotate(10deg); }
+  80% { transform: rotate(-12deg); }
+}
+
+@keyframes otBlinkEyes {
+  0%, 44%, 48%, 92%, 96%, 100% { transform: scaleY(1); }
+  46%, 94% { transform: scaleY(0.12); }
+}
+
+@keyframes otCelebrateHop {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  30% { transform: translateY(-9px) scale(1.03); }
+  55% { transform: translateY(0px) scale(0.98, 1.02); }
+  75% { transform: translateY(-4px) scale(1.01); }
+}
+
+@keyframes otConfettiPop {
+  0%, 100% { opacity: 0.15; transform: translateY(0px) scale(0.6) rotate(0deg); }
+  35% { opacity: 1; transform: translateY(-10px) scale(1.15) rotate(110deg); }
+  75% { opacity: 0.7; transform: translateY(-4px) scale(0.9) rotate(220deg); }
+}
+
+@keyframes otMagnifyScan {
+  0%, 100% { transform: translate(0px, 0px) rotate(0deg); }
+  35% { transform: translate(-4px, -3px) rotate(-10deg); }
+  70% { transform: translate(3px, 1px) rotate(8deg); }
+}
+
+@keyframes otBeaconRing {
+  0% { transform: scale(0.85); opacity: 0.75; }
+  70% { transform: scale(1.55); opacity: 0; }
+  100% { transform: scale(1.55); opacity: 0; }
+}
+
+@keyframes otSpeedLine {
+  0% { transform: translateX(-8px); opacity: 0; }
+  35% { opacity: 0.85; }
+  100% { transform: translateX(26px); opacity: 0; }
+}
+
+.ot-road-dash {
+  background-image: repeating-linear-gradient(
+    to left,
+    rgba(255, 255, 255, 0.24) 0px,
+    rgba(255, 255, 255, 0.24) 14px,
+    transparent 14px,
+    transparent 28px
+  );
+  background-size: 44px 100%;
+  animation: otRoadDash 1.2s linear infinite;
+}
+
+.ot-char-bob {
+  animation: otCharBob 2.4s ease-in-out infinite;
+}
+
+.ot-scooter-bounce {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: otScooterBounce 0.65s ease-in-out infinite;
+}
+
+.ot-wheel-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: otWheelSpin 0.55s linear infinite;
+}
+
+.ot-puff-1 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: otPuffOut 1.1s ease-out infinite;
+}
+
+.ot-puff-2 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: otPuffOut 1.1s 0.55s ease-out infinite;
+}
+
+.ot-bubble {
+  animation: otBubbleFloat 2.6s ease-in-out infinite;
+}
+
+.ot-wave-hand {
+  transform-box: fill-box;
+  transform-origin: bottom right;
+  animation: otWaveHand 1.9s ease-in-out infinite;
+}
+
+.ot-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: otBlinkEyes 4.2s ease-in-out infinite;
+}
+
+.ot-celebrate {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: otCelebrateHop 1.8s ease-in-out infinite;
+}
+
+.ot-confetti-1 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: otConfettiPop 1.8s ease-in-out infinite;
+}
+
+.ot-confetti-2 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: otConfettiPop 1.8s 0.45s ease-in-out infinite;
+}
+
+.ot-confetti-3 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: otConfettiPop 1.8s 0.9s ease-in-out infinite;
+}
+
+.ot-magnify {
+  transform-box: fill-box;
+  transform-origin: bottom right;
+  animation: otMagnifyScan 2.2s ease-in-out infinite;
+}
+
+.ot-beacon-ring {
+  animation: otBeaconRing 1.9s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.ot-speed-line-1 {
+  animation: otSpeedLine 0.75s linear infinite;
+}
+
+.ot-speed-line-2 {
+  animation: otSpeedLine 0.75s 0.35s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ot-road-dash,
+  .ot-char-bob,
+  .ot-scooter-bounce,
+  .ot-wheel-spin,
+  .ot-puff-1,
+  .ot-puff-2,
+  .ot-bubble,
+  .ot-wave-hand,
+  .ot-eyes,
+  .ot-celebrate,
+  .ot-confetti-1,
+  .ot-confetti-2,
+  .ot-confetti-3,
+  .ot-magnify,
+  .ot-beacon-ring,
+  .ot-speed-line-1,
+  .ot-speed-line-2 {
+    animation: none;
+  }
+}
+
+/* Contact Section Cartoon Mascot Animations */
+@keyframes ctFloatA {
+  0%, 100% { transform: translateY(0px) rotate(-2deg); }
+  50% { transform: translateY(-7px) rotate(3deg); }
+}
+
+@keyframes ctFloatB {
+  0%, 100% { transform: translateY(0px) rotate(3deg); }
+  50% { transform: translateY(-9px) rotate(-2deg); }
+}
+
+@keyframes ctHeadsetPulse {
+  0%, 100% { opacity: 0.7; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.22); }
+}
+
+@keyframes ctBubbleFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes ctPokeBounce {
+  0% { transform: scale(1); }
+  30% { transform: scale(1.06, 0.94) translateY(3px); }
+  65% { transform: scale(0.97, 1.04) translateY(-6px); }
+  100% { transform: scale(1); }
+}
+
+.ct-float-a {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ctFloatA 3.4s ease-in-out infinite;
+}
+
+.ct-float-b {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ctFloatB 3.9s 0.45s ease-in-out infinite;
+}
+
+.ct-headset-led {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ctHeadsetPulse 1.8s ease-in-out infinite;
+}
+
+.ct-bubble-float {
+  animation: ctBubbleFloat 2.9s ease-in-out infinite;
+}
+
+.ct-poke-bounce {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: ctPokeBounce 520ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-float-a,
+  .ct-float-b,
+  .ct-headset-led,
+  .ct-bubble-float,
+  .ct-poke-bounce {
+    animation: none;
+  }
+}
+

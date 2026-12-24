@@ -18,33 +18,59 @@ import {
 import { Package } from 'lucide-react';
 import { IMAGES, PRODUCTS, type ProductItem } from '../data/catalog';
 import {
+  ADMIN_MAINTENANCE_DOC_ID,
+  BRAND_OVERRIDE_DOC_ID,
+  CATEGORIES_DOC_ID,
+  CUSTOMER_REVIEW_CATEGORY,
+  DEFAULT_ADMIN_MAINTENANCE,
+  DEFAULT_BRAND_OVERRIDE,
   DEFAULT_DEV_MESSAGE,
+  DEFAULT_HERO_CONTENT,
   DEFAULT_PAYMENT_METHODS,
   DEFAULT_SHIPPING_ZONES,
   DEFAULT_SITE_CONFIG,
+  DEFAULT_STORE_SECTIONS,
   EMAIL_KEY_PATTERN,
+  HERO_CONTENT_DOC_ID,
   ID_PATTERN,
   LIMITS,
   ORDER_CODE_PATTERN,
   PROMO_BANNER_CATEGORY,
+  REVIEW_ORDER_SENTINEL,
+  REVIEW_PRODUCT_ID,
+  SITE_CONTENT_CATEGORY,
+  STORE_SECTION_DOC_IDS,
   buildMergedOptionVariants,
+  docToAdminMaintenance,
+  docToBrandOverride,
+  docToCategories,
+  docToHeroContent,
+  docToStoreSection,
   generateOrderCode,
   hashPhoneForTracking,
+  isInternalProductDoc,
   isPromoBannerDoc,
+  isReviewOrderDoc,
   isSafeImageDataUrl,
+  normalizeCategoryList,
   normalizeEgyptPhone,
   parseOptionVariantToken,
   parsePriceInput,
   promoDocToBanner,
+  reviewDocToRecord,
   sanitizeImageUrl,
   sanitizeOrderCodeInput,
   sanitizePromoUrl,
   type AdminEmailRecord,
+  type AdminMaintenanceRecord,
   type AuditLogRecord,
+  type BrandOverrideRecord,
+  type CustomerReviewRecord,
   type DevEmailRecord,
   type DevMessageRecord,
   type DevMessageTone,
   type FirestoreProductDoc,
+  type HeroContentRecord,
   type OrderRecord,
   type OrderStatus,
   type OrderTrackingRecord,
@@ -59,6 +85,8 @@ import {
   type ShippingZoneRecord,
   type SiteConfig,
   type StoreBackupPayload,
+  type StoreSectionKey,
+  type StoreSectionRecord,
   type StorefrontProduct,
 } from '../types/store';
 import {
@@ -222,7 +250,7 @@ export async function fetchPublicProducts(): Promise<StorefrontProduct[]> {
         ...(d.data() as FirestoreProductDoc),
         id: d.id,
       }))
-      .filter((d) => !isPromoBannerDoc(d));
+      .filter((d) => !isInternalProductDoc(d));
 
     if (rawDocs.length === 0) {
       return PRODUCTS.map((p, i) => bundledToStorefront(p, i));
@@ -282,7 +310,7 @@ export function subscribePublicProducts(
           ...(d.data() as FirestoreProductDoc),
           id: d.id,
         }))
-        .filter((d) => !isPromoBannerDoc(d));
+        .filter((d) => !isInternalProductDoc(d));
 
       if (rawDocs.length === 0) {
         onData(PRODUCTS.map((p, i) => bundledToStorefront(p, i)));
@@ -297,6 +325,99 @@ export function subscribePublicProducts(
     (error) => {
       console.error('Live products stream failed, using fallback:', error);
       onData(PRODUCTS.map((p, i) => bundledToStorefront(p, i)));
+    }
+  );
+}
+
+export interface PublicCatalogBundle {
+  products: StorefrontProduct[];
+  promos: PromoBannerRecord[];
+  reviews: CustomerReviewRecord[];
+}
+
+function splitPublicCatalogDocs(docs: FirestoreProductDoc[]): PublicCatalogBundle {
+  const rawProducts = docs.filter((d) => !isInternalProductDoc(d));
+  const products =
+    rawProducts.length === 0
+      ? PRODUCTS.map((p, i) => bundledToStorefront(p, i))
+      : rawProducts
+          .map((d) => mergeDbProductWithBundled(d))
+          .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const promos = docs
+    .filter((d) => isPromoBannerDoc(d))
+    .map((d) => promoDocToBanner(d))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const reviews = docs
+    .filter((d) => d.category === CUSTOMER_REVIEW_CATEGORY)
+    .map(reviewDocToRecord)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  return { products, promos, reviews };
+}
+
+export async function fetchPublicCatalogBundle(): Promise<PublicCatalogBundle> {
+  try {
+    const q = query(
+      collection(db, 'products'),
+      where('active', '==', true),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) {
+      return {
+        products: PRODUCTS.map((p, i) => bundledToStorefront(p, i)),
+        promos: [],
+        reviews: [],
+      };
+    }
+    const docs = snap.docs.map((d) => ({
+      ...(d.data() as FirestoreProductDoc),
+      id: d.id,
+    }));
+    return splitPublicCatalogDocs(docs);
+  } catch {
+    return {
+      products: PRODUCTS.map((p, i) => bundledToStorefront(p, i)),
+      promos: [],
+      reviews: [],
+    };
+  }
+}
+
+export function subscribePublicCatalogBundle(
+  onData: (bundle: PublicCatalogBundle) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'products'),
+    where('active', '==', true),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) {
+        onData({
+          products: PRODUCTS.map((p, i) => bundledToStorefront(p, i)),
+          promos: [],
+          reviews: [],
+        });
+        return;
+      }
+      const docs = snap.docs.map((d) => ({
+        ...(d.data() as FirestoreProductDoc),
+        id: d.id,
+      }));
+      onData(splitPublicCatalogDocs(docs));
+    },
+    (error) => {
+      console.error('Live catalog stream failed, using fallback:', error);
+      onData({
+        products: PRODUCTS.map((p, i) => bundledToStorefront(p, i)),
+        promos: [],
+        reviews: [],
+      });
     }
   );
 }
@@ -355,6 +476,7 @@ export interface CreateOrderInput {
   quantityTier: string;
   quantityCount: number;
   unitPrice: number;
+  discountAmount?: number;
   shippingZoneId?: string;
   shippingFee?: number;
   paymentMethodId: string;
@@ -409,8 +531,16 @@ export async function submitOrder(
     input.shippingZoneId && ID_PATTERN.test(input.shippingZoneId)
       ? input.shippingZoneId.slice(0, LIMITS.ID_MAX)
       : '';
+  const subtotalBeforeDiscount = unitPrice > 0 ? unitPrice * quantityCount : 0;
+  const safeDiscount = clampNum(
+    input.discountAmount ?? 0,
+    0,
+    subtotalBeforeDiscount
+  );
   const estimatedTotal = clampNum(
-    unitPrice > 0 ? unitPrice * quantityCount + shippingFee : 0,
+    subtotalBeforeDiscount > 0
+      ? Math.max(0, subtotalBeforeDiscount - safeDiscount) + shippingFee
+      : 0,
     0,
     LIMITS.PRICE_MAX
   );
@@ -576,8 +706,40 @@ export async function fetchAllProductsAdmin(): Promise<FirestoreProductDoc[]> {
     const snap = await getDocs(query(collection(db, path), limit(100)));
     return snap.docs
       .map((d) => ({ ...(d.data() as FirestoreProductDoc), id: d.id }))
-      .filter((d) => !isPromoBannerDoc(d))
+      .filter((d) => !isInternalProductDoc(d))
       .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export interface AdminProductsBundle {
+  products: FirestoreProductDoc[];
+  promos: PromoBannerRecord[];
+  publishedReviews: CustomerReviewRecord[];
+}
+
+export async function fetchAllProductsBundleAdmin(): Promise<AdminProductsBundle> {
+  const path = 'products';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(100)));
+    const docs = snap.docs.map((d) => ({
+      ...(d.data() as FirestoreProductDoc),
+      id: d.id,
+    }));
+    return {
+      products: docs
+        .filter((d) => !isInternalProductDoc(d))
+        .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)),
+      promos: docs
+        .filter((d) => isPromoBannerDoc(d))
+        .map((d) => promoDocToBanner(d))
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+      publishedReviews: docs
+        .filter((d) => d.category === CUSTOMER_REVIEW_CATEGORY)
+        .map(reviewDocToRecord)
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -814,11 +976,55 @@ export function subscribeOrdersAdmin(
   return onSnapshot(
     liveQuery,
     (snap) => {
-      const list = snap.docs.map((d) => ({
-        ...(d.data() as Omit<OrderRecord, 'id'>),
-        id: d.id,
-      }));
+      const list = snap.docs
+        .map((d) => ({
+          ...(d.data() as Omit<OrderRecord, 'id'>),
+          id: d.id,
+        }))
+        .filter((item) => !isReviewOrderDoc(item));
       onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeOrdersAndReviewsAdmin(
+  onData: (payload: { orders: OrderRecord[]; reviewSubmissions: OrderRecord[] }) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    return () => {};
+  }
+  const path = 'orders';
+  const liveQuery = query(
+    collection(db, path),
+    orderBy('createdAt', 'desc'),
+    limit(100)
+  );
+  return onSnapshot(
+    liveQuery,
+    (snap) => {
+      const orders: OrderRecord[] = [];
+      const reviewSubmissions: OrderRecord[] = [];
+      for (const d of snap.docs) {
+        const record: OrderRecord = {
+          ...(d.data() as Omit<OrderRecord, 'id'>),
+          id: d.id,
+        };
+        if (isReviewOrderDoc(record)) {
+          reviewSubmissions.push(record);
+        } else {
+          orders.push(record);
+        }
+      }
+      onData({ orders, reviewSubmissions });
     },
     (error) => {
       try {
@@ -1443,6 +1649,8 @@ export async function saveSiteConfigDeveloper(
         throw firstErr;
       }
     }
+    // Mirror brandName to the shared override doc so developer edits always win immediately
+    await saveBrandOverrideAdmin(corePayload.brandName).catch(() => {});
     void logAuditEvent(
       'تحديث إعدادات الموقع',
       'storeConfig/site',
@@ -1922,7 +2130,9 @@ export async function savePromoBannerAdmin(
       ? input.tone
       : 'orange';
   const safePlacement: PromoBannerPlacement =
-    input.placement === 'hero' || input.placement === 'top' ? input.placement : 'both';
+    input.placement === 'hero' || input.placement === 'top' || input.placement === 'none'
+      ? input.placement
+      : 'both';
   const safeUrl = sanitizePromoUrl(input.ctaUrl);
   const rawImage = (input.imageUrl || '').trim();
   const safeImage = isSafeImageDataUrl(rawImage)
@@ -1982,4 +2192,703 @@ export async function deletePromoBannerAdmin(promoId: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// ---- Editable Hero Texts (Admin/Developer Write, Public Read) ----
+// Stored inside /products/site-hero-content with category='__site_content__'
+// so changes save and broadcast live under the existing firestore.rules.
+
+export async function fetchPublicHeroContent(): Promise<HeroContentRecord> {
+  try {
+    const snap = await getDoc(doc(db, 'products', HERO_CONTENT_DOC_ID));
+    if (!snap.exists()) return DEFAULT_HERO_CONTENT;
+    return docToHeroContent({
+      ...(snap.data() as FirestoreProductDoc),
+      id: snap.id,
+    });
+  } catch {
+    return DEFAULT_HERO_CONTENT;
+  }
+}
+
+export function subscribePublicHeroContent(
+  onData: (hero: HeroContentRecord) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'products', HERO_CONTENT_DOC_ID),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(DEFAULT_HERO_CONTENT);
+        return;
+      }
+      onData(
+        docToHeroContent({
+          ...(snap.data() as FirestoreProductDoc),
+          id: snap.id,
+        })
+      );
+    },
+    () => {
+      onData(DEFAULT_HERO_CONTENT);
+    }
+  );
+}
+
+export async function saveHeroContentAdmin(
+  input: HeroContentRecord
+): Promise<void> {
+  const titlePrefix = trimTo(input.titlePrefix || '', LIMITS.VARIANT_MAX);
+  const titleHighlight = trimTo(input.titleHighlight || '', LIMITS.VARIANT_MAX);
+  const titleSuffix = trimTo(input.titleSuffix || '', LIMITS.VARIANT_MAX);
+  const secondaryCtaLabel = trimTo(
+    input.secondaryCtaLabel || '',
+    LIMITS.VARIANT_MAX
+  );
+  const whatsappMessage = trimTo(
+    input.whatsappMessage || DEFAULT_HERO_CONTENT.whatsappMessage,
+    LIMITS.VARIANT_MAX
+  );
+
+  const rawName = titleHighlight || titlePrefix || 'الصفحة الرئيسية';
+  const safeName =
+    rawName.length >= 2
+      ? trimTo(rawName, LIMITS.NAME_MAX)
+      : 'الصفحة الرئيسية';
+
+  const rawSubtitle = trimTo(input.subtitle || '', LIMITS.SUMMARY_MAX);
+  const safeSubtitle =
+    rawSubtitle.length >= 4 ? rawSubtitle : DEFAULT_HERO_CONTENT.subtitle;
+
+  const payload = {
+    id: HERO_CONTENT_DOC_ID,
+    name: safeName,
+    details: trimTo(titlePrefix, LIMITS.DETAILS_MAX),
+    summary: safeSubtitle,
+    price: 0,
+    priceLabel: trimTo(input.primaryCtaLabel || '', LIMITS.PRICE_LABEL_MAX),
+    imageUrl: '',
+    category: SITE_CONTENT_CATEGORY,
+    optionLabels: [
+      titlePrefix,
+      titleHighlight,
+      titleSuffix,
+      secondaryCtaLabel,
+      whatsappMessage,
+    ],
+    specs: [],
+    active: true,
+    sortOrder: 0,
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `products/${HERO_CONTENT_DOC_ID}`;
+  try {
+    await setDoc(doc(db, 'products', HERO_CONTENT_DOC_ID), payload);
+    void logAuditEvent(
+      'تعديل نصوص الهيرو',
+      HERO_CONTENT_DOC_ID,
+      `${titlePrefix} ${titleHighlight} ${titleSuffix}`.trim().slice(0, 120)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ---- Admin-Controlled Maintenance Mode & Countdown Timer ----
+// Stored inside /products/site-admin-maintenance with category='__site_content__'
+// so client admins can activate maintenance mode & set an end timer immediately.
+
+export async function fetchPublicAdminMaintenance(): Promise<AdminMaintenanceRecord> {
+  try {
+    const snap = await getDoc(doc(db, 'products', ADMIN_MAINTENANCE_DOC_ID));
+    if (!snap.exists()) return DEFAULT_ADMIN_MAINTENANCE;
+    return docToAdminMaintenance({
+      ...(snap.data() as FirestoreProductDoc),
+      id: snap.id,
+    });
+  } catch {
+    return DEFAULT_ADMIN_MAINTENANCE;
+  }
+}
+
+export function subscribePublicAdminMaintenance(
+  onData: (record: AdminMaintenanceRecord) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'products', ADMIN_MAINTENANCE_DOC_ID),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(DEFAULT_ADMIN_MAINTENANCE);
+        return;
+      }
+      onData(
+        docToAdminMaintenance({
+          ...(snap.data() as FirestoreProductDoc),
+          id: snap.id,
+        })
+      );
+    },
+    () => {
+      onData(DEFAULT_ADMIN_MAINTENANCE);
+    }
+  );
+}
+
+export async function saveAdminMaintenanceAdmin(
+  input: AdminMaintenanceRecord
+): Promise<void> {
+  const safeEndsAt = trimTo(input.endsAt || '', LIMITS.PRICE_LABEL_MAX);
+  const rawMessage = trimTo(input.message || '', LIMITS.SUMMARY_MAX);
+  const safeMessage =
+    rawMessage.length >= 4 ? rawMessage : DEFAULT_ADMIN_MAINTENANCE.message;
+  const safeReturnNote = trimTo(input.returnNote || '', LIMITS.DETAILS_MAX);
+  const enabledFlag = input.enabled ? '1' : '0';
+
+  const payload = {
+    id: ADMIN_MAINTENANCE_DOC_ID,
+    name: 'إعدادات وضع الصيانة',
+    details: safeReturnNote,
+    summary: safeMessage,
+    price: input.enabled ? 1 : 0,
+    priceLabel: safeEndsAt,
+    imageUrl: '',
+    category: SITE_CONTENT_CATEGORY,
+    optionLabels: [enabledFlag, safeEndsAt],
+    specs: [],
+    active: true,
+    sortOrder: 0,
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `products/${ADMIN_MAINTENANCE_DOC_ID}`;
+  try {
+    await setDoc(doc(db, 'products', ADMIN_MAINTENANCE_DOC_ID), payload);
+    void logAuditEvent(
+      input.enabled ? 'تفعيل وضع الصيانة (الأدمن)' : 'إلغاء وضع الصيانة (الأدمن)',
+      ADMIN_MAINTENANCE_DOC_ID,
+      input.enabled
+        ? safeEndsAt
+          ? `ينتهي في: ${safeEndsAt}`
+          : 'مفعّل بدون مؤقت'
+        : 'تم فتح المتجر للزوار'
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ---- Editable Store Brand Name (Both Admin & Developer) ----
+
+export async function fetchPublicBrandOverride(): Promise<BrandOverrideRecord> {
+  try {
+    const snap = await getDoc(doc(db, 'products', BRAND_OVERRIDE_DOC_ID));
+    if (!snap.exists()) return DEFAULT_BRAND_OVERRIDE;
+    return docToBrandOverride({
+      ...(snap.data() as FirestoreProductDoc),
+      id: snap.id,
+    });
+  } catch {
+    return DEFAULT_BRAND_OVERRIDE;
+  }
+}
+
+export function subscribePublicBrandOverride(
+  onData: (record: BrandOverrideRecord) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'products', BRAND_OVERRIDE_DOC_ID),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(DEFAULT_BRAND_OVERRIDE);
+        return;
+      }
+      onData(
+        docToBrandOverride({
+          ...(snap.data() as FirestoreProductDoc),
+          id: snap.id,
+        })
+      );
+    },
+    () => {
+      onData(DEFAULT_BRAND_OVERRIDE);
+    }
+  );
+}
+
+export async function saveBrandOverrideAdmin(
+  brandName: string,
+  tagline = ''
+): Promise<void> {
+  const cleanName = trimTo(brandName || '', 80);
+  if (cleanName.length < 2) {
+    throw new Error('اكتب اسم المتجر (حرفين على الأقل).');
+  }
+  const cleanTagline = trimTo(tagline || '', LIMITS.DETAILS_MAX);
+  const payload = {
+    id: BRAND_OVERRIDE_DOC_ID,
+    name: cleanName,
+    details: cleanTagline,
+    summary: `اسم المتجر الرسمي: ${cleanName}`,
+    price: 0,
+    priceLabel: '',
+    imageUrl: '',
+    category: SITE_CONTENT_CATEGORY,
+    optionLabels: [cleanName],
+    specs: [],
+    active: true,
+    sortOrder: 0,
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `products/${BRAND_OVERRIDE_DOC_ID}`;
+  try {
+    await setDoc(doc(db, 'products', BRAND_OVERRIDE_DOC_ID), payload);
+    void logAuditEvent(
+      'تغيير اسم المتجر',
+      BRAND_OVERRIDE_DOC_ID,
+      `الاسم الجديد: ${cleanName}`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ---- Editable Storefront Visual Sections (Images + Texts) ----
+
+const SECTION_KEYS: StoreSectionKey[] = ['workshop', 'vests', 'showcase', 'intro'];
+
+export async function fetchPublicStoreSections(): Promise<
+  Record<StoreSectionKey, StoreSectionRecord>
+> {
+  const result: Record<StoreSectionKey, StoreSectionRecord> = {
+    ...DEFAULT_STORE_SECTIONS,
+  };
+  await Promise.all(
+    SECTION_KEYS.map(async (key) => {
+      try {
+        const snap = await getDoc(doc(db, 'products', STORE_SECTION_DOC_IDS[key]));
+        if (snap.exists()) {
+          result[key] = docToStoreSection(key, {
+            ...(snap.data() as FirestoreProductDoc),
+            id: snap.id,
+          });
+        }
+      } catch {
+        // Keep default section on failure
+      }
+    })
+  );
+  return result;
+}
+
+export function subscribePublicStoreSections(
+  onData: (sections: Record<StoreSectionKey, StoreSectionRecord>) => void
+): Unsubscribe {
+  const latest: Record<StoreSectionKey, StoreSectionRecord> = {
+    ...DEFAULT_STORE_SECTIONS,
+  };
+  const unsubs = SECTION_KEYS.map((key) =>
+    onSnapshot(
+      doc(db, 'products', STORE_SECTION_DOC_IDS[key]),
+      (snap) => {
+        if (!snap.exists()) {
+          latest[key] = DEFAULT_STORE_SECTIONS[key];
+        } else {
+          latest[key] = docToStoreSection(key, {
+            ...(snap.data() as FirestoreProductDoc),
+            id: snap.id,
+          });
+        }
+        onData({ ...latest });
+      },
+      () => {
+        latest[key] = DEFAULT_STORE_SECTIONS[key];
+        onData({ ...latest });
+      }
+    )
+  );
+  return () => {
+    for (const unsub of unsubs) unsub();
+  };
+}
+
+export async function saveStoreSectionAdmin(
+  section: StoreSectionRecord
+): Promise<void> {
+  const docId = STORE_SECTION_DOC_IDS[section.key];
+  const def = DEFAULT_STORE_SECTIONS[section.key];
+  const titlePrefix = trimTo(section.titlePrefix || '', LIMITS.VARIANT_MAX);
+  const titleHighlight = trimTo(section.titleHighlight || '', LIMITS.VARIANT_MAX);
+  const rawDesc = trimTo(section.description || '', LIMITS.SUMMARY_MAX);
+  const safeDesc = rawDesc.length >= 4 ? rawDesc : def.description;
+  const rawName = `${titlePrefix} ${titleHighlight}`.trim() || section.key;
+  const safeName = rawName.length >= 2 ? trimTo(rawName, LIMITS.NAME_MAX) : def.titlePrefix;
+  const rawImage = (section.imageUrl || '').trim();
+  const safeImage = isSafeImageDataUrl(rawImage)
+    ? rawImage
+    : trimTo(rawImage, LIMITS.IMAGE_URL_MAX);
+
+  const payload = {
+    id: docId,
+    name: safeName,
+    details: trimTo(section.key, LIMITS.DETAILS_MAX),
+    summary: safeDesc,
+    price: 0,
+    priceLabel: trimTo(section.ctaLabel || '', LIMITS.PRICE_LABEL_MAX),
+    imageUrl: safeImage,
+    category: SITE_CONTENT_CATEGORY,
+    optionLabels: [titlePrefix, titleHighlight],
+    specs: [],
+    active: true,
+    sortOrder: 0,
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `products/${docId}`;
+  try {
+    await setDoc(doc(db, 'products', docId), payload);
+    void logAuditEvent(
+      'تعديل واجهة المتجر',
+      docId,
+      `القسم: ${section.key}${safeImage ? ' (مع صورة مخصصة)' : ''}`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ---- Free-form Storefront Categories ----
+// Stored inside /products/site-categories with category='__site_content__'
+// so admins can create/rename/delete categories freely under deployed firestore.rules.
+
+export async function fetchPublicCategories(): Promise<string[]> {
+  try {
+    const snap = await getDoc(doc(db, 'products', CATEGORIES_DOC_ID));
+    if (!snap.exists()) return [];
+    return docToCategories({
+      ...(snap.data() as FirestoreProductDoc),
+      id: snap.id,
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function subscribePublicCategories(
+  onData: (categories: string[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'products', CATEGORIES_DOC_ID),
+    (snap) => {
+      if (!snap.exists()) {
+        onData([]);
+        return;
+      }
+      onData(
+        docToCategories({
+          ...(snap.data() as FirestoreProductDoc),
+          id: snap.id,
+        })
+      );
+    },
+    () => {
+      onData([]);
+    }
+  );
+}
+
+export async function saveCategoriesAdmin(categories: string[]): Promise<string[]> {
+  const cleanList = normalizeCategoryList(categories);
+  const summaryRaw = cleanList.join('\n').slice(0, LIMITS.SUMMARY_MAX);
+  const safeSummary =
+    summaryRaw.length >= 4
+      ? summaryRaw
+      : summaryRaw
+        ? `${summaryRaw}\n__empty_categories__`
+        : '__empty_categories__';
+
+  const payload = {
+    id: CATEGORIES_DOC_ID,
+    name: 'تصنيفات المنتجات',
+    details: `${cleanList.length} تصنيف`,
+    summary: safeSummary,
+    price: 0,
+    priceLabel: '',
+    imageUrl: '',
+    category: SITE_CONTENT_CATEGORY,
+    optionLabels: cleanList.slice(0, LIMITS.ARRAY_MAX),
+    specs: [],
+    active: true,
+    sortOrder: 0,
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `products/${CATEGORIES_DOC_ID}`;
+  try {
+    await setDoc(doc(db, 'products', CATEGORIES_DOC_ID), payload);
+    void logAuditEvent(
+      'تعديل تصنيفات المنتجات',
+      CATEGORIES_DOC_ID,
+      cleanList.length > 0
+        ? cleanList.join('، ').slice(0, 120)
+        : 'تم تفريغ قائمة التصنيفات المخصصة'
+    );
+    return cleanList;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ---- Customer Reviews & Ratings (Moderated via existing orders/products rules) ----
+// 1. Public visitors submit reviews into /orders/rev-* (variantLabel='__review__', no orderTracking doc).
+// 2. Admins moderate them in /admin/reviews and publish approved ones into /products/rev-* (category='__customer_review__').
+
+export async function submitCustomerReview(input: {
+  customerName: string;
+  rating: number;
+  comment: string;
+  productName?: string;
+  customerPhone?: string;
+}): Promise<{ id: string }> {
+  const customerName = trimTo(input.customerName, LIMITS.CUSTOMER_NAME_MAX);
+  const comment = trimTo(input.comment, LIMITS.NOTES_MAX);
+  const productName = trimTo(input.productName || '', 80);
+  const rating = Math.max(1, Math.min(5, Math.round(Number(input.rating) || 5)));
+
+  if (customerName.length < 2) {
+    throw new Error('اكتب اسمك (حرفين على الأقل).');
+  }
+  if (comment.length < 4) {
+    throw new Error('اكتب تعليقك أو رأيك (4 أحرف على الأقل).');
+  }
+
+  const cleanPhoneRaw = (input.customerPhone || '').trim();
+  const safePhone =
+    cleanPhoneRaw.length >= 8
+      ? trimTo(cleanPhoneRaw, LIMITS.CUSTOMER_PHONE_MAX)
+      : '01000000000';
+
+  const rand = Math.floor(10000 + Math.random() * 89999);
+  const stamp = Date.now().toString(36).slice(-2).toUpperCase();
+  const orderCode = `RV-${stamp}${rand}`.slice(0, LIMITS.ORDER_CODE_MAX);
+  const reviewOrderId = `rev-${Date.now().toString(36)}-${Math.floor(1000 + Math.random() * 8999)}`;
+
+  const path = `orders/${reviewOrderId}`;
+  try {
+    await setDoc(doc(db, 'orders', reviewOrderId), {
+      orderCode,
+      customerName,
+      customerPhone: safePhone,
+      governorate: trimTo(productName || 'عام', LIMITS.GOVERNORATE_MAX),
+      address: String(rating),
+      productId: REVIEW_PRODUCT_ID,
+      productName: trimTo(
+        productName ? `تقييم: ${productName}` : 'تقييم عميل',
+        LIMITS.NAME_MAX
+      ),
+      variantLabel: REVIEW_ORDER_SENTINEL,
+      quantityTier: `${rating}/5`,
+      quantityCount: rating,
+      unitPrice: 0,
+      estimatedTotal: 0,
+      shippingZoneId: '',
+      shippingFee: 0,
+      paymentMethodId: 'cod',
+      paymentMethodName: 'تقييم عميل',
+      paymentStatus: 'unpaid',
+      paymentReference: '',
+      designImageData: '',
+      designImageName: '',
+      paymentReceiptData: '',
+      paymentReceiptName: '',
+      notes: comment,
+      adminNote: '',
+      status: 'new' satisfies OrderStatus,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { id: reviewOrderId };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchPublicReviews(): Promise<CustomerReviewRecord[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'products'), where('active', '==', true), limit(100))
+    );
+    return snap.docs
+      .map((d) => ({ ...(d.data() as FirestoreProductDoc), id: d.id }))
+      .filter((d) => d.category === CUSTOMER_REVIEW_CATEGORY)
+      .map(reviewDocToRecord)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  } catch {
+    return [];
+  }
+}
+
+export function subscribePublicReviews(
+  onData: (reviews: CustomerReviewRecord[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'products'), where('active', '==', true), limit(100)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => ({ ...(d.data() as FirestoreProductDoc), id: d.id }))
+        .filter((d) => d.category === CUSTOMER_REVIEW_CATEGORY)
+        .map(reviewDocToRecord)
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      onData(list);
+    },
+    () => {
+      onData([]);
+    }
+  );
+}
+
+export function subscribeReviewSubmissionsAdmin(
+  onData: (submissions: OrderRecord[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return () => {};
+  const path = 'orders';
+  return onSnapshot(
+    query(collection(db, path), orderBy('createdAt', 'desc'), limit(100)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => ({ ...(d.data() as Omit<OrderRecord, 'id'>), id: d.id }))
+        .filter((item) => isReviewOrderDoc(item));
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function fetchAllPublishedReviewsAdmin(): Promise<CustomerReviewRecord[]> {
+  const path = 'products';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(100)));
+    return snap.docs
+      .map((d) => ({ ...(d.data() as FirestoreProductDoc), id: d.id }))
+      .filter((d) => d.category === CUSTOMER_REVIEW_CATEGORY)
+      .map(reviewDocToRecord)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function publishReviewAdmin(input: {
+  id?: string;
+  submissionOrderId?: string;
+  customerName: string;
+  rating: number;
+  comment: string;
+  productName?: string;
+  dateLabel?: string;
+  active?: boolean;
+  sortOrder?: number;
+}): Promise<string> {
+  const cleanName = trimTo(input.customerName, LIMITS.NAME_MAX);
+  const cleanComment = trimTo(input.comment, LIMITS.SUMMARY_MAX);
+  if (cleanName.length < 2) throw new Error('اسم العميل قصير جدًا.');
+  if (cleanComment.length < 4) throw new Error('نص التقييم يجب ألا يقل عن 4 أحرف.');
+
+  const rating = Math.max(1, Math.min(5, Math.round(Number(input.rating) || 5)));
+  const cleanDate =
+    input.dateLabel?.trim() ||
+    new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium' }).format(new Date());
+  const reviewId =
+    input.id && ID_PATTERN.test(input.id)
+      ? input.id.slice(0, LIMITS.ID_MAX)
+      : `rev-${Date.now().toString(36)}-${Math.floor(100 + Math.random() * 899)}`;
+
+  const payload = {
+    id: reviewId,
+    name: cleanName,
+    details: trimTo(input.productName || '', LIMITS.DETAILS_MAX),
+    summary: cleanComment,
+    price: rating,
+    priceLabel: trimTo(cleanDate, LIMITS.PRICE_LABEL_MAX),
+    imageUrl: '',
+    category: CUSTOMER_REVIEW_CATEGORY,
+    optionLabels: [
+      trimTo(cleanDate, LIMITS.VARIANT_MAX),
+      trimTo(input.submissionOrderId || '', LIMITS.VARIANT_MAX),
+    ],
+    specs: [],
+    active: input.active !== false,
+    sortOrder: Math.max(0, Math.min(10000, Number(input.sortOrder) || 1)),
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `products/${reviewId}`;
+  try {
+    await setDoc(doc(db, 'products', reviewId), payload);
+    if (input.submissionOrderId && ID_PATTERN.test(input.submissionOrderId)) {
+      await updateDoc(doc(db, 'orders', input.submissionOrderId), {
+        status: 'completed' satisfies OrderStatus,
+        adminNote: 'approved',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    void logAuditEvent(
+      'نشر تقييم عميل',
+      reviewId,
+      `${cleanName} (${rating}/5)`
+    );
+    return reviewId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function rejectReviewSubmissionAdmin(
+  submissionOrderId: string
+): Promise<void> {
+  const path = `orders/${submissionOrderId}`;
+  try {
+    await updateDoc(doc(db, 'orders', submissionOrderId), {
+      status: 'cancelled' satisfies OrderStatus,
+      adminNote: 'rejected',
+      updatedAt: serverTimestamp(),
+    });
+    void logAuditEvent('رفض تقييم عميل', submissionOrderId, 'تم رفض التقييم');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteReviewSubmissionAdmin(
+  submissionOrderId: string
+): Promise<void> {
+  const path = `orders/${submissionOrderId}`;
+  try {
+    await deleteDoc(doc(db, 'orders', submissionOrderId));
+    void logAuditEvent('حذف تقييم عميل', submissionOrderId, 'تم حذف الطلب المعلّق للتقييم');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deletePublishedReviewAdmin(reviewId: string): Promise<void> {
+  const path = `products/${reviewId}`;
+  try {
+    await deleteDoc(doc(db, 'products', reviewId));
+    void logAuditEvent('حذف تقييم منشور', reviewId, 'تم حذف التقييم من الموقع');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+
+
+
 

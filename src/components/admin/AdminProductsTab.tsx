@@ -3,26 +3,31 @@ import {
   Download,
   Eye,
   EyeOff,
+  FolderPlus,
   ImagePlus,
   Loader2,
   Palette,
   Pencil,
   Plus,
   Sparkles,
+  Tag,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { IMAGES, PRODUCTS } from '../../data/catalog';
+import { useStore } from '../../context/StoreContext';
 import { compressOrderImage } from '../../lib/imageUpload';
 import {
   deleteProductAdmin,
+  saveCategoriesAdmin,
   saveProductAdmin,
   saveProductCostAdmin,
   seedDefaultProductsAdmin,
 } from '../../lib/storeService';
 import {
   LIMITS,
+  buildAllCategories,
   formatEgp,
   formatOptionVariantToken,
   isSafeImageDataUrl,
@@ -134,6 +139,7 @@ export function AdminProductsTab({
   onCostSaved,
   onNotify,
 }: AdminProductsTabProps) {
+  const { categories: savedCategories } = useStore();
   const [form, setForm] = useState<ProductFormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -149,8 +155,144 @@ export function AdminProductsTab({
   const [newColorHex, setNewColorHex] = useState('#FF6A13');
   const [newStyleName, setNewStyleName] = useState('');
 
+  // Category manager state
+  const [showCatPanel, setShowCatPanel] = useState(false);
+  const [newCatInput, setNewCatInput] = useState('');
+  const [inlineNewCat, setInlineNewCat] = useState('');
+  const [savingCats, setSavingCats] = useState(false);
+  const [editingCat, setEditingCat] = useState<string | null>(null);
+  const [editingCatValue, setEditingCatValue] = useState('');
+  const [confirmDeleteCat, setConfirmDeleteCat] = useState<string | null>(null);
+  const [filterCategory, setFilterCategory] = useState<string>('__all__');
+
   const formRef = useRef<HTMLFormElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const allCategories = buildAllCategories(
+    savedCategories,
+    products.map((p) => p.category)
+  );
+
+  const filteredProducts =
+    filterCategory === '__all__'
+      ? products
+      : products.filter(
+          (p) => (p.category || 'منتجات الجوكر برنت').trim() === filterCategory
+        );
+
+  const handleAddCategory = async (rawName: string, assignToForm = false) => {
+    const clean = rawName.trim().slice(0, LIMITS.CATEGORY_MAX);
+    if (clean.length < 2) {
+      onNotify('اكتب اسم التصنيف (حرفين على الأقل).', true);
+      return;
+    }
+    const existing = allCategories.find(
+      (c) => c.toLowerCase() === clean.toLowerCase()
+    );
+    if (existing) {
+      if (assignToForm && form) {
+        setForm({ ...form, category: existing });
+        setInlineNewCat('');
+        onNotify(`التصنيف "${existing}" موجود بالفعل وتم اختياره للمنتج.`);
+      } else {
+        onNotify(`التصنيف "${existing}" موجود بالفعل.`);
+      }
+      return;
+    }
+    setSavingCats(true);
+    try {
+      const next = await saveCategoriesAdmin([...savedCategories, clean]);
+      if (assignToForm && form) {
+        setForm({ ...form, category: clean });
+        setInlineNewCat('');
+      } else {
+        setNewCatInput('');
+      }
+      onNotify(`تمت إضافة التصنيف "${clean}" (${next.length} تصنيف محفوظ).`);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'تعذّر حفظ التصنيف الجديد.',
+        true
+      );
+    } finally {
+      setSavingCats(false);
+    }
+  };
+
+  const handleRenameCategory = async (oldName: string) => {
+    const cleanNew = editingCatValue.trim().slice(0, LIMITS.CATEGORY_MAX);
+    if (cleanNew.length < 2) {
+      onNotify('اكتب اسمًا صالحًا للتصنيف (حرفين على الأقل).', true);
+      return;
+    }
+    if (cleanNew === oldName) {
+      setEditingCat(null);
+      return;
+    }
+    setSavingCats(true);
+    try {
+      const baseList = allCategories.map((c) => (c === oldName ? cleanNew : c));
+      await saveCategoriesAdmin(baseList);
+
+      const toMigrate = products.filter(
+        (p) => (p.category || '').trim() === oldName
+      );
+      for (const item of toMigrate) {
+        await saveProductAdmin({
+          id: item.id,
+          name: item.name,
+          details: item.details ?? '',
+          summary: item.summary ?? 'منتج من الجوكر برنت',
+          price: Number(item.price) || 0,
+          priceLabel: item.priceLabel ?? '',
+          imageUrl: item.imageUrl ?? '',
+          category: cleanNew,
+          optionLabels: item.optionLabels ?? [],
+          specs: item.specs ?? [],
+          sortOrder: Number(item.sortOrder) || 1,
+          active: Boolean(item.active),
+          isNew: false,
+        });
+      }
+      if (toMigrate.length > 0) await onReload();
+      if (form?.category === oldName) {
+        setForm({ ...form, category: cleanNew });
+      }
+      if (filterCategory === oldName) setFilterCategory(cleanNew);
+      setEditingCat(null);
+      setEditingCatValue('');
+      onNotify(
+        toMigrate.length > 0
+          ? `تم تغيير "${oldName}" إلى "${cleanNew}" وتحديث ${toMigrate.length} منتج.`
+          : `تم تغيير "${oldName}" إلى "${cleanNew}".`
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'تعذّر تعديل اسم التصنيف.',
+        true
+      );
+    } finally {
+      setSavingCats(false);
+    }
+  };
+
+  const handleDeleteCategory = async (catName: string) => {
+    setSavingCats(true);
+    try {
+      const nextList = savedCategories.filter((c) => c !== catName);
+      await saveCategoriesAdmin(nextList);
+      if (filterCategory === catName) setFilterCategory('__all__');
+      setConfirmDeleteCat(null);
+      onNotify(`تم حذف التصنيف "${catName}" من القائمة.`);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'تعذّر حذف التصنيف.',
+        true
+      );
+    } finally {
+      setSavingCats(false);
+    }
+  };
 
   const scrollToForm = () => {
     window.setTimeout(() => {
@@ -436,6 +578,19 @@ export function AdminProductsTab({
 
           <button
             type="button"
+            onClick={() => setShowCatPanel((v) => !v)}
+            className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+              showCatPanel
+                ? 'bg-[#FF6A13]/15 border-[#FF6A13]/55 text-[#FF8A3D]'
+                : 'bg-[#141417] border-white/10 hover:border-white/25 text-white/85'
+            }`}
+          >
+            <FolderPlus className="w-4 h-4 text-[#FF6A13]" />
+            <span>إدارة التصنيفات ({allCategories.length})</span>
+          </button>
+
+          <button
+            type="button"
             onClick={openNewForm}
             className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] text-white text-xs sm:text-sm font-bold transition-colors whitespace-nowrap"
           >
@@ -444,6 +599,174 @@ export function AdminProductsTab({
           </button>
         </div>
       </div>
+
+      {/* Category Manager Panel */}
+      {showCatPanel && (
+        <div className="rounded-2xl bg-[#141417] border border-[#FF6A13]/35 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+            <div>
+              <h3 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+                <Tag className="w-4 h-4 text-[#FF6A13]" />
+                <span>تصنيفات المتجر</span>
+              </h3>
+              <p className="text-xs text-white/55 mt-0.5">
+                أضف أي تصنيفات براحتك (مثال: دروع تكريم، أختام، يونيفورم، هدايا شركات) — بتظهر كأزرار تصفية للعملاء تلقائيًا لما يكون عندك تصنيفين أو أكثر.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCatPanel(false)}
+              aria-label="إغلاق إدارة التصنيفات"
+              className="w-8 h-8 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center text-white/75"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              maxLength={LIMITS.CATEGORY_MAX}
+              value={newCatInput}
+              onChange={(e) => setNewCatInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleAddCategory(newCatInput, false);
+                }
+              }}
+              placeholder="اكتب اسم التصنيف الجديد (مثال: دروع كريستال)"
+              className="flex-1 min-w-0 rounded-xl bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3.5 py-2.5 text-sm text-white placeholder:text-white/35 outline-none"
+            />
+            <button
+              type="button"
+              disabled={savingCats}
+              onClick={() => void handleAddCategory(newCatInput, false)}
+              className="min-h-[42px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl bg-[#FF6A13] hover:bg-[#E55A0A] disabled:opacity-50 text-white text-sm font-bold transition-colors shrink-0"
+            >
+              {savingCats ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Plus className="w-4 h-4" />
+              )}
+              <span>إضافة تصنيف</span>
+            </button>
+          </div>
+
+          {allCategories.length === 0 ? (
+            <p className="text-xs text-white/45 py-2">
+              لا توجد تصنيفات مخصصة بعد — اكتب أول تصنيف بالأعلى.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {allCategories.map((cat) => {
+                const count = products.filter(
+                  (p) => (p.category || '').trim() === cat
+                ).length;
+                const isEditingThis = editingCat === cat;
+                const isSavedCat = savedCategories.includes(cat);
+
+                return (
+                  <div
+                    key={cat}
+                    className="p-3 rounded-xl bg-[#0B0B0D] border border-white/10 flex flex-col gap-2"
+                  >
+                    {isEditingThis ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          maxLength={LIMITS.CATEGORY_MAX}
+                          value={editingCatValue}
+                          onChange={(e) => setEditingCatValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleRenameCategory(cat);
+                            }
+                          }}
+                          className="flex-1 min-w-0 rounded-lg bg-[#141417] border border-[#FF6A13] px-2.5 py-1.5 text-xs font-bold text-white outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingCats}
+                          onClick={() => void handleRenameCategory(cat)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#FF6A13] text-white text-[11px] font-bold shrink-0"
+                        >
+                          حفظ
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCat(null)}
+                          className="px-2 py-1.5 rounded-lg bg-white/[0.06] text-white/75 text-[11px] font-bold shrink-0"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-extrabold text-white truncate">
+                            {cat}
+                          </p>
+                          <p className="text-[11px] text-white/50 tabular-nums">
+                            {count} منتج
+                            {!isSavedCat ? ' · مستخدم في منتج' : ''}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCat(cat);
+                              setEditingCatValue(cat);
+                            }}
+                            title="تعديل اسم التصنيف"
+                            className="w-7 h-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center text-white/80"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-[#FF6A13]" />
+                          </button>
+
+                          {isSavedCat && (
+                            confirmDeleteCat === cat ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={savingCats}
+                                  onClick={() => void handleDeleteCategory(cat)}
+                                  className="px-2 py-1 rounded-md bg-rose-600 text-white text-[10px] font-bold"
+                                >
+                                  تأكيد
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteCat(null)}
+                                  className="px-1.5 py-1 rounded-md bg-white/[0.06] text-white/75 text-[10px] font-bold"
+                                >
+                                  لا
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCat(cat)}
+                                title="حذف التصنيف"
+                                className="w-7 h-7 rounded-lg hover:bg-rose-500/15 flex items-center justify-center text-rose-300/75 hover:text-rose-200"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Add / Edit Form */}
       {form && (
@@ -502,13 +825,51 @@ export function AdminProductsTab({
               <label className="block text-xs font-bold text-white/75 mb-1.5">
                 التصنيف
               </label>
-              <input
-                type="text"
-                maxLength={LIMITS.CATEGORY_MAX}
+              <select
                 value={form.category}
                 onChange={(e) => setForm({ ...form, category: e.target.value })}
                 className="w-full rounded-lg bg-[#0B0B0D] border border-white/15 focus:border-[#FF6A13] px-3 py-2.5 text-sm text-white outline-none"
-              />
+              >
+                {!allCategories.includes(form.category) && form.category && (
+                  <option value={form.category} className="bg-[#0B0B0D]">
+                    {form.category}
+                  </option>
+                )}
+                <option value="منتجات الجوكر برنت" className="bg-[#0B0B0D]">
+                  عام (افتراضي)
+                </option>
+                {allCategories
+                  .filter((c) => c !== 'منتجات الجوكر برنت')
+                  .map((cat) => (
+                    <option key={cat} value={cat} className="bg-[#0B0B0D]">
+                      {cat}
+                    </option>
+                  ))}
+              </select>
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <input
+                  type="text"
+                  maxLength={LIMITS.CATEGORY_MAX}
+                  value={inlineNewCat}
+                  onChange={(e) => setInlineNewCat(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleAddCategory(inlineNewCat, true);
+                    }
+                  }}
+                  placeholder="+ تصنيف جديد سريع"
+                  className="flex-1 min-w-0 rounded-lg bg-[#0B0B0D] border border-white/10 focus:border-[#FF6A13] px-2.5 py-1.5 text-[11px] text-white placeholder:text-white/35 outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={savingCats || inlineNewCat.trim().length < 2}
+                  onClick={() => void handleAddCategory(inlineNewCat, true)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#FF6A13]/15 hover:bg-[#FF6A13] disabled:opacity-45 border border-[#FF6A13]/40 text-[11px] font-bold text-[#FF8A3D] hover:text-white transition-colors shrink-0"
+                >
+                  إضافة
+                </button>
+              </div>
             </div>
 
             <div>
@@ -1017,8 +1378,45 @@ export function AdminProductsTab({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {products.map((item) => (
+        <div className="space-y-4">
+          {allCategories.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFilterCategory('__all__')}
+                className={`min-h-[34px] px-3.5 py-1 rounded-lg text-xs font-bold transition-colors ${
+                  filterCategory === '__all__'
+                    ? 'bg-[#FF6A13] text-white'
+                    : 'bg-[#141417] border border-white/10 text-white/75 hover:border-[#FF6A13]/50'
+                }`}
+              >
+                الكل ({products.length})
+              </button>
+              {allCategories.map((cat) => {
+                const count = products.filter(
+                  (p) => (p.category || 'منتجات الجوكر برنت').trim() === cat
+                ).length;
+                if (count === 0) return null;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setFilterCategory(cat)}
+                    className={`min-h-[34px] px-3.5 py-1 rounded-lg text-xs font-bold transition-colors ${
+                      filterCategory === cat
+                        ? 'bg-[#FF6A13] text-white'
+                        : 'bg-[#141417] border border-white/10 text-white/75 hover:border-[#FF6A13]/50'
+                    }`}
+                  >
+                    {cat} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {filteredProducts.map((item) => (
             <div
               key={item.id}
               className={`rounded-2xl bg-[#141417] border overflow-hidden flex flex-col ${
@@ -1052,6 +1450,12 @@ export function AdminProductsTab({
                       #{item.sortOrder}
                     </span>
                   </div>
+                  {item.category && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.06] text-[10px] font-bold text-white/70">
+                      <Tag className="w-2.5 h-2.5 text-[#FF6A13]" />
+                      <span className="truncate max-w-[140px]">{item.category}</span>
+                    </span>
+                  )}
                   <p className="text-xs font-extrabold text-[#FF6A13] tabular-nums">
                     {item.priceLabel?.trim() || formatEgp(item.price)}
                   </p>
@@ -1152,6 +1556,7 @@ export function AdminProductsTab({
               </div>
             </div>
           ))}
+          </div>
         </div>
       )}
     </div>

@@ -12,18 +12,27 @@ import {
   MapPin,
   ShoppingBag,
   Smartphone,
+  Tag,
   Truck,
   Wallet,
+  X,
 } from 'lucide-react';
 import { QUANTITY_TIERS } from '../data/catalog';
 import { useStore } from '../context/StoreContext';
 import { type CompressedImageResult } from '../lib/imageUpload';
 import { submitOrder } from '../lib/storeService';
 import {
+  LAST_COUPON_STORAGE_KEY,
   LIMITS,
   buildDynamicWhatsAppUrl,
+  calculateCouponDiscount,
+  findValidPromoByCoupon,
   formatEgp,
+  getActiveCouponPromos,
+  isPromoExpired,
+  normalizeCouponCode,
   type PaymentMethodType,
+  type PromoBannerRecord,
   type StorefrontProduct,
 } from '../types/store';
 import { OrderImageUpload } from './OrderImageUpload';
@@ -95,6 +104,10 @@ interface SubmittedOrderInfo {
   variantLabel: string;
   quantityTier: string;
   quantityCount: number;
+  subtotalBeforeDiscount: number;
+  couponCode?: string;
+  discountPercent?: number;
+  discountAmount?: number;
   shippingFee: number;
   governorate: string;
   estimatedTotal: number;
@@ -114,7 +127,8 @@ export function ProductPage({
   onBackHome,
   onTrackOrder,
 }: ProductPageProps) {
-  const { products, paymentMethods, shippingZones, siteConfig } = useStore();
+  const { products, paymentMethods, shippingZones, siteConfig, promoBanners } =
+    useStore();
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [selectedQty, setSelectedQty] = useState<string>(QUANTITY_TIERS[0]);
   const [quantityCount, setQuantityCount] = useState<number>(1);
@@ -137,6 +151,11 @@ export function ProductPage({
   const [submittedOrder, setSubmittedOrder] =
     useState<SubmittedOrderInfo | null>(null);
   const [copiedText, setCopiedText] = useState<string>('');
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<PromoBannerRecord | null>(
+    null
+  );
+  const [couponError, setCouponError] = useState('');
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -148,7 +167,24 @@ export function ProductPage({
     setPaymentReference('');
     setDesignImage(null);
     setPaymentReceipt(null);
+    setCouponError('');
   }, [product.id]);
+
+  // Pre-fill and auto-apply last copied coupon from promo banner if still valid
+  useEffect(() => {
+    if (appliedCoupon || couponInput.trim()) return;
+    try {
+      const remembered = window.sessionStorage.getItem(LAST_COUPON_STORAGE_KEY);
+      if (!remembered) return;
+      const matched = findValidPromoByCoupon(promoBanners, remembered);
+      if (matched) {
+        setCouponInput(matched.couponCode);
+        setAppliedCoupon(matched);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [promoBanners, appliedCoupon, couponInput]);
 
   useEffect(() => {
     if (selectedIndex >= product.options.length && product.options.length > 0) {
@@ -195,9 +231,30 @@ export function ProductPage({
   const safeQty = Math.max(1, Math.min(LIMITS.QTY_MAX, Math.round(quantityCount) || 1));
   const unitPrice = product.price > 0 ? product.price : 0;
   const subtotal = unitPrice > 0 ? unitPrice * safeQty : 0;
+
+  const activeCoupons = getActiveCouponPromos(promoBanners);
+  const hasAnyActiveCoupon = promoBanners.some(
+    (b) =>
+      b.active &&
+      !isPromoExpired(b.expiresAt) &&
+      (Number(b.discountPercent) || 0) > 0 &&
+      Boolean(normalizeCouponCode(b.couponCode))
+  );
+  const effectiveCoupon = appliedCoupon
+    ? findValidPromoByCoupon(promoBanners, appliedCoupon.couponCode)
+    : null;
+  const discountPercent = effectiveCoupon?.discountPercent ?? 0;
+  const { discountAmount, discountedSubtotal } = calculateCouponDiscount(
+    subtotal,
+    discountPercent
+  );
   const shippingFee =
     shippingEnabled && activeZone ? Math.max(0, Number(activeZone.fee) || 0) : 0;
-  const totalWithShipping = subtotal > 0 ? subtotal + shippingFee : 0;
+  const totalWithShipping =
+    subtotal > 0 ? discountedSubtotal + shippingFee : 0;
+  const showCouponBox =
+    subtotal > 0 || hasAnyActiveCoupon || Boolean(effectiveCoupon);
+
   const selectedGovName = shippingEnabled ? (activeZone?.name ?? 'القاهرة') : '';
   const hasPrice =
     siteConfig.showPrices !== false &&
@@ -213,17 +270,56 @@ export function ProductPage({
   const hasBothColorsAndStyles =
     colorOptionIndices.length > 0 && styleOptionIndices.length > 0;
 
+  const applyCouponCode = (rawCode: string) => {
+    const clean = normalizeCouponCode(rawCode);
+    setCouponInput(clean);
+    if (!clean) {
+      setAppliedCoupon(null);
+      setCouponError('اكتب كود الخصم أولًا ثم اضغط تطبيق.');
+      return;
+    }
+    const match = findValidPromoByCoupon(promoBanners, clean);
+    if (!match) {
+      setAppliedCoupon(null);
+      setCouponError('كود الخصم غير صحيح أو منتهي الصلاحية.');
+      return;
+    }
+    setCouponError('');
+    setAppliedCoupon(match);
+    try {
+      window.sessionStorage.setItem(LAST_COUPON_STORAGE_KEY, match.couponCode);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const removeCoupon = () => {
+    setAppliedCoupon(null);
+    setCouponInput('');
+    setCouponError('');
+    try {
+      window.sessionStorage.removeItem(LAST_COUPON_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
   const messageLines = [
     `السلام عليكم، أريد الاستفسار عن: ${product.name}`,
     selectedLabel ? `النوع المطلوب: ${selectedLabel}` : null,
     `الكمية: ${selectedQty} (${safeQty})`,
+    effectiveCoupon
+      ? `كود الخصم: ${effectiveCoupon.couponCode} (خصم ${effectiveCoupon.discountPercent}%${
+          discountAmount > 0 ? ` — وفّرت ${formatEgp(discountAmount)}` : ''
+        })`
+      : null,
     shippingEnabled && activeZone
       ? `الشحن: ${activeZone.name} (${shippingFee > 0 ? formatEgp(shippingFee) : 'مجاني'})`
       : null,
     totalWithShipping > 0
       ? shippingEnabled
-        ? `الإجمالي التقديري شامل الشحن: ${formatEgp(totalWithShipping)}`
-        : `الإجمالي التقديري: ${formatEgp(totalWithShipping)}`
+        ? `الإجمالي التقديري${effectiveCoupon ? ' بعد الخصم' : ''} شامل الشحن: ${formatEgp(totalWithShipping)}`
+        : `الإجمالي التقديري${effectiveCoupon ? ' بعد الخصم' : ''}: ${formatEgp(totalWithShipping)}`
       : null,
     trimmedNotes ? `تفاصيل وملاحظات: ${trimmedNotes}` : null,
   ].filter(Boolean);
@@ -278,6 +374,19 @@ export function ProductPage({
 
     setSubmitting(true);
     try {
+      const couponTag = effectiveCoupon
+        ? `[كود الخصم: ${effectiveCoupon.couponCode} — خصم ${effectiveCoupon.discountPercent}%${
+            discountAmount > 0
+              ? ` (-${formatEgp(discountAmount)}) | قبل الخصم: ${formatEgp(subtotal)}`
+              : ''
+          }]`
+        : '';
+      const combinedNotes = couponTag
+        ? trimmedNotes
+          ? `${trimmedNotes.slice(0, Math.max(0, LIMITS.NOTES_MAX - couponTag.length - 3))}\n${couponTag}`
+          : couponTag
+        : trimmedNotes;
+
       const res = await submitOrder({
         customerName: cleanName,
         customerPhone: cleanPhone,
@@ -289,6 +398,7 @@ export function ProductPage({
         quantityTier: selectedQty,
         quantityCount: safeQty,
         unitPrice,
+        discountAmount,
         shippingZoneId: shippingEnabled ? (activeZone?.id ?? '') : '',
         shippingFee: shippingEnabled ? shippingFee : 0,
         paymentMethodId: activePayment.id,
@@ -302,7 +412,7 @@ export function ProductPage({
           activePayment.type === 'cod' ? '' : paymentReceipt?.dataUrl ?? '',
         paymentReceiptName:
           activePayment.type === 'cod' ? '' : paymentReceipt?.fileName ?? '',
-        notes: trimmedNotes,
+        notes: combinedNotes,
       });
 
       setSubmittedOrder({
@@ -311,6 +421,10 @@ export function ProductPage({
         variantLabel: selectedLabel,
         quantityTier: selectedQty,
         quantityCount: safeQty,
+        subtotalBeforeDiscount: subtotal,
+        couponCode: effectiveCoupon?.couponCode,
+        discountPercent: effectiveCoupon?.discountPercent,
+        discountAmount: effectiveCoupon ? discountAmount : 0,
         shippingFee,
         governorate: selectedGovName,
         estimatedTotal: totalWithShipping,
@@ -662,6 +776,101 @@ export function ProductPage({
                   </div>
                 </div>
 
+                {showCouponBox && (
+                  <div className="p-3.5 rounded-xl bg-[#0B0B0D] border border-white/10 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-white/90">
+                      <Tag className="w-3.5 h-3.5 text-[#FF6A13]" aria-hidden="true" />
+                      <span>كود الخصم / الكوبون</span>
+                    </div>
+                    {effectiveCoupon ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-emerald-500/12 border border-emerald-500/35 text-xs">
+                        <span className="font-bold text-emerald-300">
+                          تم تطبيق كود{' '}
+                          <span dir="ltr" className="font-extrabold tracking-wider">
+                            {effectiveCoupon.couponCode}
+                          </span>{' '}
+                          (خصم {effectiveCoupon.discountPercent}%)
+                          {discountAmount > 0 && ` — وفّرت ${formatEgp(discountAmount)}`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={removeCoupon}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white/85 font-bold transition-colors"
+                        >
+                          <X className="w-3 h-3" />
+                          <span>إزالة</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            dir="ltr"
+                            maxLength={40}
+                            value={couponInput}
+                            onChange={(e) => {
+                              setCouponInput(e.target.value.toUpperCase());
+                              if (couponError) setCouponError('');
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                applyCouponCode(couponInput);
+                              }
+                            }}
+                            placeholder="أدخل كود الخصم"
+                            className="flex-1 min-w-0 rounded-lg bg-[#141417] border border-white/15 focus:border-[#FF6A13] px-3 py-2 text-sm font-bold text-white placeholder:text-white/35 outline-none uppercase tracking-wider"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => applyCouponCode(couponInput)}
+                            className="min-h-[38px] px-4 py-2 rounded-lg bg-[#FF6A13] hover:bg-[#E55A0A] text-white text-xs font-extrabold transition-colors shrink-0"
+                          >
+                            تطبيق
+                          </button>
+                        </div>
+                        {couponError && (
+                          <p className="text-[11px] font-bold text-rose-300">
+                            {couponError}
+                          </p>
+                        )}
+                        {activeCoupons.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            <span className="text-[11px] text-white/50 font-semibold">
+                              كوبونات متاحة:
+                            </span>
+                            {activeCoupons.map((c) => (
+                              <button
+                                key={c.couponCode}
+                                type="button"
+                                onClick={() => applyCouponCode(c.couponCode)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FF6A13]/12 hover:bg-[#FF6A13]/25 border border-dashed border-[#FF6A13]/45 text-[11px] font-extrabold text-[#FF8A3D] transition-colors"
+                              >
+                                <span dir="ltr">{c.couponCode}</span>
+                                <span className="text-white/80">(-{c.discountPercent}%)</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {subtotal > 0 && effectiveCoupon && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold pt-1 border-t border-white/[0.06]">
+                        <span className="text-white/45 line-through tabular-nums">
+                          {formatEgp(subtotal)}
+                        </span>
+                        <span className="text-emerald-400 tabular-nums">
+                          الخصم: -{formatEgp(discountAmount)}
+                        </span>
+                        <span className="text-[#FF6A13] font-extrabold tabular-nums">
+                          الإجمالي: {formatEgp(totalWithShipping)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <label
                     htmlFor="wa-order-notes"
@@ -758,6 +967,18 @@ export function ProductPage({
                       {submittedOrder.quantityCount} ({submittedOrder.quantityTier})
                     </span>
                   </div>
+                  {submittedOrder.couponCode && (
+                    <div className="flex items-center justify-between gap-2 text-emerald-300">
+                      <span>
+                        كود الخصم ({submittedOrder.couponCode} — {submittedOrder.discountPercent}%):
+                      </span>
+                      <span className="font-extrabold tabular-nums">
+                        {submittedOrder.discountAmount && submittedOrder.discountAmount > 0
+                          ? `-${formatEgp(submittedOrder.discountAmount)}`
+                          : 'مُطبَّق'}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-white/55">الشحن ({submittedOrder.governorate}):</span>
                     <span className="font-bold text-white tabular-nums">
@@ -768,7 +989,9 @@ export function ProductPage({
                   </div>
                   {submittedOrder.estimatedTotal > 0 && (
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-white/55">الإجمالي التقديري شامل الشحن:</span>
+                      <span className="text-white/55">
+                        الإجمالي التقديري{submittedOrder.couponCode ? ' بعد الخصم' : ''} شامل الشحن:
+                      </span>
                       <span className="font-extrabold text-[#FF6A13] tabular-nums">
                         {formatEgp(submittedOrder.estimatedTotal)}
                       </span>
@@ -848,7 +1071,17 @@ export function ProductPage({
                           ? `النوع: ${submittedOrder.variantLabel}`
                           : null,
                         `الكمية: ${submittedOrder.quantityCount} (${submittedOrder.quantityTier})`,
+                        submittedOrder.couponCode
+                          ? `كود الخصم: ${submittedOrder.couponCode} (خصم ${submittedOrder.discountPercent}%${
+                              submittedOrder.discountAmount && submittedOrder.discountAmount > 0
+                                ? ` — وفّرت ${formatEgp(submittedOrder.discountAmount)}`
+                                : ''
+                            })`
+                          : null,
                         `الشحن: ${submittedOrder.governorate} (${submittedOrder.shippingFee > 0 ? formatEgp(submittedOrder.shippingFee) : 'مجاني'})`,
+                        submittedOrder.estimatedTotal > 0
+                          ? `الإجمالي بعد الخصم والشحن: ${formatEgp(submittedOrder.estimatedTotal)}`
+                          : null,
                         `طريقة الدفع: ${submittedOrder.paymentMethodName}`,
                       ]
                         .filter(Boolean)
@@ -1046,9 +1279,23 @@ export function ProductPage({
                     />
                     {subtotal > 0 && (
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm font-bold">
-                        <span className="text-white/70 tabular-nums">
-                          المنتج: {formatEgp(subtotal)}
-                        </span>
+                        {effectiveCoupon && discountAmount > 0 ? (
+                          <>
+                            <span className="text-white/45 line-through tabular-nums">
+                              {formatEgp(subtotal)}
+                            </span>
+                            <span className="text-emerald-400 tabular-nums">
+                              خصم {effectiveCoupon.discountPercent}%: -{formatEgp(discountAmount)}
+                            </span>
+                            <span className="text-white/85 tabular-nums">
+                              المنتج: {formatEgp(discountedSubtotal)}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-white/70 tabular-nums">
+                            المنتج: {formatEgp(subtotal)}
+                          </span>
+                        )}
                         {shippingEnabled && (
                           <span className="text-sky-300 tabular-nums">
                             + الشحن: {shippingFee > 0 ? formatEgp(shippingFee) : 'مجاني'}
@@ -1060,6 +1307,90 @@ export function ProductPage({
                       </div>
                     )}
                   </div>
+
+                  {showCouponBox && (
+                    <div className="mt-4 p-3.5 rounded-xl bg-[#0B0B0D] border border-white/10 space-y-2.5">
+                      <div className="flex items-center gap-2 text-xs font-extrabold text-white/90">
+                        <Tag className="w-3.5 h-3.5 text-[#FF6A13]" aria-hidden="true" />
+                        <span>عندك كود خصم؟</span>
+                      </div>
+                      {effectiveCoupon ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-emerald-500/12 border border-emerald-500/35 text-xs">
+                          <span className="font-bold text-emerald-300">
+                            تم تطبيق كود{' '}
+                            <span dir="ltr" className="font-extrabold tracking-wider">
+                              {effectiveCoupon.couponCode}
+                            </span>{' '}
+                            (خصم {effectiveCoupon.discountPercent}%)
+                            {discountAmount > 0
+                              ? ` — وفّرت ${formatEgp(discountAmount)}`
+                              : ' — سيُخصم عند تأكيد الطلب'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={removeCoupon}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white/90 font-bold transition-colors"
+                          >
+                            <X className="w-3 h-3" />
+                            <span>إزالة</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              dir="ltr"
+                              maxLength={40}
+                              value={couponInput}
+                              onChange={(e) => {
+                                setCouponInput(e.target.value.toUpperCase());
+                                if (couponError) setCouponError('');
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  applyCouponCode(couponInput);
+                                }
+                              }}
+                              placeholder="أدخل كود الخصم (مثال: JOKER10)"
+                              className="flex-1 min-w-0 rounded-lg bg-[#141417] border border-white/15 focus:border-[#FF6A13] px-3 py-2 text-sm font-bold text-white placeholder:text-white/35 outline-none uppercase tracking-wider"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => applyCouponCode(couponInput)}
+                              className="min-h-[38px] px-4 py-2 rounded-lg bg-[#FF6A13] hover:bg-[#E55A0A] text-white text-xs font-extrabold transition-colors shrink-0"
+                            >
+                              تطبيق
+                            </button>
+                          </div>
+                          {couponError && (
+                            <p className="text-[11px] font-bold text-rose-300">
+                              {couponError}
+                            </p>
+                          )}
+                          {activeCoupons.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                              <span className="text-[11px] text-white/50 font-semibold">
+                                كوبونات متاحة:
+                              </span>
+                              {activeCoupons.map((c) => (
+                                <button
+                                  key={c.couponCode}
+                                  type="button"
+                                  onClick={() => applyCouponCode(c.couponCode)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FF6A13]/12 hover:bg-[#FF6A13]/25 border border-dashed border-[#FF6A13]/45 text-[11px] font-extrabold text-[#FF8A3D] transition-colors"
+                                >
+                                  <span dir="ltr">{c.couponCode}</span>
+                                  <span className="text-white/80">(-{c.discountPercent}%)</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Customer Info */}

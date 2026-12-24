@@ -1,7 +1,9 @@
 import { WHY_US_ITEMS } from '../data/catalog';
+import { useStore } from '../context/StoreContext';
 import { Reveal } from './Reveal';
 
 export function WhyUs() {
+  const { siteConfig } = useStore();
   return (
     <section
       id="why-us"
@@ -11,7 +13,7 @@ export function WhyUs() {
         <Reveal>
           <div className="max-w-2xl mb-10 sm:mb-12">
             <h2 className="text-3xl sm:text-4xl font-extrabold text-white leading-tight">
-              ليه <span className="text-[#FF6A13]">الجوكر برنت</span>؟
+              ليه <span className="text-[#FF6A13]">{siteConfig.brandName}</span>؟
             </h2>
           </div>
         </Reveal>
