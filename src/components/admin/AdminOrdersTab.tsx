@@ -22,8 +22,8 @@ import {
   deleteOrderAdmin,
   updateOrderAdmin,
   verifyReceiptWithAi,
-  getPrivateOrderImageUrl,
   getPrivateOrderImageDataUrl,
+  getPrivateOrderImageUrls,
   migrateLegacyOrderImagesToR2Admin,
   migrateLegacyStoreImagesToR2Admin,
 } from '../../lib/storeService';
@@ -169,14 +169,18 @@ export function AdminOrdersTab({
       setAttachmentUrls({});
       return;
     }
-    void Promise.all(pending.map(async (order) => {
-      const [design, receipt] = await Promise.all([
-        order.designImageKey ? getPrivateOrderImageUrl(order.designImageKey).catch(() => '') : Promise.resolve(''),
-        order.paymentReceiptKey ? getPrivateOrderImageUrl(order.paymentReceiptKey).catch(() => '') : Promise.resolve(''),
-      ]);
-      return [order.id, { design, receipt }] as const;
-    })).then((entries) => {
-      if (!cancelled) setAttachmentUrls(Object.fromEntries(entries));
+    const keys = pending.flatMap((order) => [order.designImageKey, order.paymentReceiptKey].filter((key): key is string => Boolean(key)));
+    void getPrivateOrderImageUrls(keys).then((urls) => {
+      if (cancelled) return;
+      setAttachmentUrls(Object.fromEntries(pending.map((order) => [
+        order.id,
+        {
+          design: order.designImageKey ? urls[order.designImageKey] || '' : '',
+          receipt: order.paymentReceiptKey ? urls[order.paymentReceiptKey] || '' : '',
+        },
+      ])));
+    }).catch(() => {
+      if (!cancelled) setAttachmentUrls({});
     });
     return () => { cancelled = true; };
   }, [orders]);
