@@ -468,6 +468,63 @@ async function uploadImageToR2(raw: string, purpose: 'product' | 'banner' | 'sec
   return result.url;
 }
 
+async function uploadPrivateImageToR2(raw: string, purpose: 'order-design' | 'order-receipt'): Promise<string> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error('يرجى تسجيل الدخول بحساب الإدارة.');
+  const token = await currentUser.getIdToken();
+  const response = await fetch('/api/r2/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ purpose, imageDataUrl: raw }),
+  });
+  const result = await response.json().catch(() => ({})) as { key?: string; error?: string };
+  if (!response.ok || !result.key) throw new Error(result.error || 'تعذّر رفع مرفق الطلب إلى R2.');
+  return result.key;
+}
+
+export async function migrateLegacyOrderImagesToR2Admin(
+  onProgress?: (done: number, total: number, orderCode: string) => void
+): Promise<{ migrated: number; skipped: number; failed: number }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser?.emailVerified) throw new Error('يجب تسجيل الدخول ببريد إدارة موثّق.');
+  const snapshot = await getDocs(collection(db, 'orders'));
+  const candidates = snapshot.docs.filter((item) => {
+    const data = item.data();
+    return (typeof data.designImageData === 'string' && data.designImageData.startsWith('data:image/')) ||
+      (typeof data.paymentReceiptData === 'string' && data.paymentReceiptData.startsWith('data:image/'));
+  });
+  let migrated = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (let index = 0; index < candidates.length; index += 1) {
+    const item = candidates[index];
+    const data = item.data();
+    const patch: Record<string, unknown> = {};
+    try {
+      if (typeof data.designImageData === 'string' && data.designImageData.startsWith('data:image/') && !data.designImageKey) {
+        patch.designImageKey = await uploadPrivateImageToR2(data.designImageData, 'order-design');
+        patch.designImageData = '';
+      }
+      if (typeof data.paymentReceiptData === 'string' && data.paymentReceiptData.startsWith('data:image/') && !data.paymentReceiptKey) {
+        patch.paymentReceiptKey = await uploadPrivateImageToR2(data.paymentReceiptData, 'order-receipt');
+        patch.paymentReceiptData = '';
+      }
+      if (Object.keys(patch).length) {
+        patch.updatedAt = serverTimestamp();
+        await updateDoc(doc(db, 'orders', item.id), patch);
+        migrated += 1;
+      } else {
+        skipped += 1;
+      }
+    } catch (error) {
+      failed += 1;
+      console.error('Order attachment migration failed:', item.id, error);
+    }
+    onProgress?.(index + 1, candidates.length, String(data.orderCode || item.id));
+  }
+  return { migrated, skipped, failed };
+}
+
 function sanitizeImageDataUrl(raw?: string): string {
   if (!raw) return '';
   if (raw.length > 320_000) return '';
