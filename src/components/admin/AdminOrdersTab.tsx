@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -21,6 +21,7 @@ import {
   deleteOrderAdmin,
   updateOrderAdmin,
   verifyReceiptWithAi,
+  getPrivateOrderImageUrl,
 } from '../../lib/storeService';
 import {
   LIMITS,
@@ -131,6 +132,27 @@ export function AdminOrdersTab({
     Record<string, ReceiptVerificationResult>
   >({});
   const [verifyErrors, setVerifyErrors] = useState<Record<string, string>>({});
+  const [attachmentUrls, setAttachmentUrls] = useState<Record<string, { design?: string; receipt?: string }>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    const pending = orders.filter((order) => order.designImageKey || order.paymentReceiptKey);
+    if (!pending.length) {
+      setAttachmentUrls({});
+      return;
+    }
+    void Promise.all(pending.map(async (order) => {
+      const [design, receipt] = await Promise.all([
+        order.designImageKey ? getPrivateOrderImageUrl(order.designImageKey).catch(() => '') : Promise.resolve(''),
+        order.paymentReceiptKey ? getPrivateOrderImageUrl(order.paymentReceiptKey).catch(() => '') : Promise.resolve(''),
+      ]);
+      return [order.id, { design, receipt }] as const;
+    })).then((entries) => {
+      if (!cancelled) setAttachmentUrls(Object.fromEntries(entries));
+    });
+    return () => { cancelled = true; };
+  }, [orders]);
+
   const [previewImage, setPreviewImage] = useState<{
     title: string;
     fileName: string;
@@ -502,10 +524,8 @@ export function AdminOrdersTab({
 
                 {/* Uploaded Attachments (Print Design + Payment Receipt) */}
                 {(() => {
-                  const safeDesign = getSafeAttachment(order.designImageData);
-                  const safeReceipt = getSafeAttachment(
-                    order.paymentReceiptData
-                  );
+                  const safeDesign = getSafeAttachment(order.designImageData) || attachmentUrls[order.id]?.design || '';
+                  const safeReceipt = getSafeAttachment(order.paymentReceiptData) || attachmentUrls[order.id]?.receipt || '';
                   if (!safeDesign && !safeReceipt) return null;
                   return (
                     <div className="pt-4 border-t border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 gap-3">
