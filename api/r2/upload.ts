@@ -1,3 +1,4 @@
+import firebaseConfig from './firebaseConfig';
 import { randomUUID } from 'node:crypto';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
@@ -29,9 +30,8 @@ function client() {
 async function hasVerifiedFirebaseUser(req: VercelRequest): Promise<boolean> {
   const auth = req.headers.authorization;
   const token = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7) : '';
-  if (!token || token.length > 4096 || !process.env.FIREBASE_APPLET_CONFIG) return false;
-  let config: { apiKey: string };
-  try { config = JSON.parse(process.env.FIREBASE_APPLET_CONFIG); } catch { return false; }
+  if (!token || token.length > 4096) return false;
+  const config = firebaseConfig;
   const lookup = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(config.apiKey)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: token }),
   });
@@ -45,10 +45,7 @@ async function isAdmin(req: VercelRequest): Promise<boolean> {
   const auth = req.headers.authorization;
   const token = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7) : '';
   if (!token || token.length > 4096) return false;
-  const rawConfig = process.env.FIREBASE_APPLET_CONFIG;
-  if (!rawConfig) return false;
-  let config: { projectId: string; apiKey: string; firestoreDatabaseId: string };
-  try { config = JSON.parse(rawConfig); } catch { return false; }
+  const config = firebaseConfig;
 
   const lookup = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(config.apiKey)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: token }),
