@@ -269,8 +269,10 @@ service cloud.firestore {
           'paymentStatus',
           'paymentReference',
           'designImageData',
+          'designImageKey',
           'designImageName',
           'paymentReceiptData',
+          'paymentReceiptKey',
           'paymentReceiptName',
           'notes',
           'adminNote',
@@ -303,8 +305,10 @@ service cloud.firestore {
         data.paymentStatus in ['unpaid', 'pending_review', 'paid'] &&
         isOptionalString(data.paymentReference, 120) &&
         (!('designImageData' in data) || isSafeImageDataUrl(data.designImageData, 320000)) &&
+        (!('designImageKey' in data) || isOptionalString(data.designImageKey, 300)) &&
         (!('designImageName' in data) || isOptionalString(data.designImageName, 120)) &&
         (!('paymentReceiptData' in data) || isSafeImageDataUrl(data.paymentReceiptData, 320000)) &&
+        (!('paymentReceiptKey' in data) || isOptionalString(data.paymentReceiptKey, 300)) &&
         (!('paymentReceiptName' in data) || isOptionalString(data.paymentReceiptName, 120)) &&
         isOptionalString(data.notes, 600) &&
         isOptionalString(data.adminNote, 400) &&
@@ -676,6 +680,10 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'status',
           'paymentStatus',
+          'designImageData',
+          'designImageKey',
+          'paymentReceiptData',
+          'paymentReceiptKey',
           'adminNote',
           'unitPrice',
           'estimatedTotal',
