@@ -25,6 +25,7 @@ import {
   getPrivateOrderImageUrl,
   getPrivateOrderImageDataUrl,
   migrateLegacyOrderImagesToR2Admin,
+  migrateLegacyStoreImagesToR2Admin,
 } from '../../lib/storeService';
 import {
   LIMITS,
@@ -142,10 +143,15 @@ export function AdminOrdersTab({
     setMigratingAttachments(true);
     setMigrationProgress('بدء فحص مرفقات الطلبات...');
     try {
-      const result = await migrateLegacyOrderImagesToR2Admin((done, total, orderCode) => {
-        setMigrationProgress(`تم فحص ${done} من ${total} — الطلب ${orderCode}`);
+      const storeResult = await migrateLegacyStoreImagesToR2Admin((done, total, itemName) => {
+        setMigrationProgress(`صور المتجر: ${done} من ${total} — ${itemName}`);
       });
-      onNotify(`اكتمل النقل: ${result.migrated} طلب، تم تخطي ${result.skipped}، تعذّر ${result.failed}.`, result.failed > 0);
+      const orderResult = await migrateLegacyOrderImagesToR2Admin((done, total, orderCode) => {
+        setMigrationProgress(`مرفقات الطلبات: ${done} من ${total} — ${orderCode}`);
+      });
+      const migrated = storeResult.migrated + orderResult.migrated;
+      const failed = storeResult.failed + orderResult.failed;
+      onNotify(`اكتمل النقل: ${migrated} عنصر، تعذّر ${failed}.`, failed > 0);
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'تعذّر نقل مرفقات الطلبات.', true);
     } finally {
@@ -347,7 +353,7 @@ export function AdminOrdersTab({
             className="min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/15 disabled:opacity-50"
           >
             {migratingAttachments ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudUpload className="h-4 w-4" />}
-            {migratingAttachments ? 'جاري نقل المرفقات...' : 'نقل المرفقات القديمة إلى R2'}
+            {migratingAttachments ? 'جاري نقل المرفقات...' : 'نقل صور المتجر ومرفقات الطلبات إلى R2'}
           </button>
           {migrationProgress && <span className="text-[11px] text-white/50">{migrationProgress}</span>}
         </div>
