@@ -15,6 +15,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
+import { Package } from 'lucide-react';
 import { PRODUCTS } from '../data/catalog';
 import {
   bundledToStorefront,
@@ -151,7 +152,16 @@ function readCatalogCache(): CachedPublicCatalog | null {
     if (!parsed || typeof parsed.ts !== 'number' || !Array.isArray(parsed.products)) {
       return null;
     }
-    return parsed as CachedPublicCatalog;
+    // React/Lucide icon components are objects at runtime and cannot be JSON-serialized
+    // as usable components. Rehydrate every cached product icon from the bundled catalog.
+    const products = parsed.products.map((cachedProduct) => {
+      const bundledProduct = PRODUCTS.find((item) => item.id === cachedProduct.id);
+      return {
+        ...cachedProduct,
+        icon: bundledProduct?.icon ?? Package,
+      };
+    });
+    return { ...parsed, products } as CachedPublicCatalog;
   } catch {
     return null;
   }
@@ -160,7 +170,12 @@ function readCatalogCache(): CachedPublicCatalog | null {
 function writeCatalogCache(data: Omit<CachedPublicCatalog, 'ts'>): void {
   try {
     const payload: CachedPublicCatalog = { ts: Date.now(), ...data };
-    window.localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(payload));
+    // Do not persist React component objects; they become plain objects after JSON.parse.
+    const serializableProducts = payload.products.map(({ icon: _icon, ...product }) => product);
+    window.localStorage.setItem(
+      CATALOG_CACHE_KEY,
+      JSON.stringify({ ...payload, products: serializableProducts })
+    );
   } catch {
     // Ignore browser storage quota limits (e.g. if product docs contain large base64 images)
   }
