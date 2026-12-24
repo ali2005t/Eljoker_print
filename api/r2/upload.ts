@@ -1,6 +1,6 @@
 import firebaseConfig from './firebaseConfig';
 import { randomUUID } from 'node:crypto';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 type VercelRequest = { method?: string; headers: Record<string, string | string[] | undefined>; body?: unknown };
 type VercelResponse = { status(code: number): VercelResponse; json(value: unknown): void; setHeader(name: string, value: string): void };
@@ -80,6 +80,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       CacheControl: publicAsset ? 'public, max-age=31536000, immutable' : 'private, no-store',
       Metadata: { purpose: String(purpose) },
     }));
+    const verified = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    if (verified.ContentLength !== bytes.length || verified.ContentType !== mime) {
+      throw new Error('R2_OBJECT_VERIFICATION_FAILED');
+    }
     return res.status(200).json({ key, url: publicAsset ? `/api/r2/image?key=${encodeURIComponent(key)}` : '' });
   } catch (error) {
     console.error('R2 upload failed:', error);
