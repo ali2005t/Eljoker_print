@@ -9,7 +9,7 @@ This folder contains Vercel Node serverless endpoints for private R2 storage.
 - R2_ENDPOINT
 - R2_ACCESS_KEY_ID
 - R2_SECRET_ACCESS_KEY
-- FIREBASE_APPLET_CONFIG (JSON copied from the existing firebase-applet-config.json)
+- Firebase Auth configuration is imported from the existing firebase-applet-config.json; no extra Firebase env variable is required.
 
 Never prefix these values with VITE_.
 
