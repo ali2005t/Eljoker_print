@@ -140,6 +140,8 @@ export function AdminOrdersTab({
   const [migrationProgress, setMigrationProgress] = useState('');
 
   const handleMigrateAttachments = async () => {
+    const confirmed = window.confirm('تنبيه: هذه العملية ستنقل الصور والمرفقات من قاعدة بيانات Firestore الحالية المتصلة بالموقع، وقد تحدّث بيانات المتجر والطلبات الفعلية. لن تُمسح النسخة القديمة إلا بعد التحقق من رفع الملف وتحديث مرجعه. هل تريد المتابعة؟');
+    if (!confirmed) return;
     setMigratingAttachments(true);
     setMigrationProgress('بدء فحص مرفقات الطلبات...');
     try {
