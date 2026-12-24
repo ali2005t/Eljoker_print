@@ -26,6 +26,21 @@ function client() {
   };
 }
 
+async function hasVerifiedFirebaseUser(req: VercelRequest): Promise<boolean> {
+  const auth = req.headers.authorization;
+  const token = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  if (!token || token.length > 4096 || !process.env.FIREBASE_APPLET_CONFIG) return false;
+  let config: { apiKey: string };
+  try { config = JSON.parse(process.env.FIREBASE_APPLET_CONFIG); } catch { return false; }
+  const lookup = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(config.apiKey)}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: token }),
+  });
+  if (!lookup.ok) return false;
+  const body = await lookup.json() as { users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }> };
+  const user = body.users?.[0];
+  return Boolean(user?.localId && user.email && user.emailVerified);
+}
+
 async function isAdmin(req: VercelRequest): Promise<boolean> {
   const auth = req.headers.authorization;
   const token = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7) : '';
@@ -64,6 +79,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const match = IMAGE_RE.exec(body.imageDataUrl);
     if (!match) return res.status(400).json({ error: 'نوع الصورة غير مدعوم.' });
+    if (!(await hasVerifiedFirebaseUser(req))) return res.status(401).json({ error: 'يرجى تسجيل الدخول أولًا.' });
     const purpose = body.purpose;
     const publicAsset = purpose === 'product' || purpose === 'banner' || purpose === 'section';
     const privateAsset = purpose === 'order-design' || purpose === 'order-receipt';
