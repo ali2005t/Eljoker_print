@@ -452,6 +452,22 @@ export function subscribePublicPaymentMethods(
   );
 }
 
+async function uploadImageToR2(raw: string, purpose: 'product' | 'banner' | 'section'): Promise<string> {
+  const value = raw.trim();
+  if (!value.startsWith('data:image/')) return value;
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error('يرجى تسجيل الدخول بحساب الإدارة لرفع الصور.');
+  const token = await currentUser.getIdToken();
+  const response = await fetch('/api/r2/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ purpose, imageDataUrl: value }),
+  });
+  const result = await response.json().catch(() => ({})) as { url?: string; error?: string };
+  if (!response.ok || !result.url) throw new Error(result.error || 'تعذّر رفع الصورة إلى التخزين.');
+  return result.url;
+}
+
 function sanitizeImageDataUrl(raw?: string): string {
   if (!raw) return '';
   if (raw.length > 320_000) return '';
@@ -777,7 +793,7 @@ export async function saveProductAdmin(input: SaveProductInput): Promise<void> {
 
   const rawImageUrl = input.imageUrl.trim();
   const safeProductImage = isSafeImageDataUrl(rawImageUrl)
-    ? rawImageUrl
+    ? await uploadImageToR2(rawImageUrl, 'product')
     : trimTo(rawImageUrl, LIMITS.IMAGE_URL_MAX);
 
   const payload = {
@@ -2136,7 +2152,7 @@ export async function savePromoBannerAdmin(
   const safeUrl = sanitizePromoUrl(input.ctaUrl);
   const rawImage = (input.imageUrl || '').trim();
   const safeImage = isSafeImageDataUrl(rawImage)
-    ? rawImage
+    ? await uploadImageToR2(rawImage, 'banner')
     : trimTo(rawImage, LIMITS.IMAGE_URL_MAX);
 
   const safeDiscount = Math.round(clampNum(Number(input.discountPercent) || 0, 0, 100));
