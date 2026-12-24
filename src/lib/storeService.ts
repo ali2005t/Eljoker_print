@@ -2540,7 +2540,7 @@ export async function saveStoreSectionAdmin(
   const safeName = rawName.length >= 2 ? trimTo(rawName, LIMITS.NAME_MAX) : def.titlePrefix;
   const rawImage = (section.imageUrl || '').trim();
   const safeImage = isSafeImageDataUrl(rawImage)
-    ? rawImage
+    ? await uploadImageToR2(rawImage, 'section')
     : trimTo(rawImage, LIMITS.IMAGE_URL_MAX);
 
   const payload = {
