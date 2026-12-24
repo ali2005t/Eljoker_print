@@ -482,18 +482,20 @@ export async function getPrivateOrderImageDataUrl(key: string): Promise<string> 
   return result.dataUrl;
 }
 
-export async function getPrivateOrderImageUrl(key: string): Promise<string> {
+export async function getPrivateOrderImageUrls(keys: string[]): Promise<Record<string, string>> {
   const currentUser = auth.currentUser;
   if (!currentUser) throw new Error('يرجى تسجيل الدخول بحساب الإدارة.');
+  const uniqueKeys = [...new Set(keys)].filter(Boolean).slice(0, 200);
+  if (!uniqueKeys.length) return {};
   const token = await currentUser.getIdToken();
   const response = await fetch('/api/r2/sign-read', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ key }),
+    body: JSON.stringify({ keys: uniqueKeys }),
   });
-  const result = await response.json().catch(() => ({})) as { url?: string; error?: string };
-  if (!response.ok || !result.url) throw new Error(result.error || 'تعذّر فتح مرفق الطلب.');
-  return result.url;
+  const result = await response.json().catch(() => ({})) as { urls?: Record<string, string>; error?: string };
+  if (!response.ok || !result.urls) throw new Error(result.error || 'تعذّر فتح مرفقات الطلبات.');
+  return result.urls;
 }
 
 async function uploadPrivateImageToR2(raw: string, purpose: 'order-design' | 'order-receipt'): Promise<string> {
