@@ -39,14 +39,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return res.status(405).json({ error: 'Method not allowed' }); }
   try {
     if (!(await isAdmin(req))) return res.status(403).json({ error: 'غير مصرح بعرض مرفقات الطلبات.' });
-    const body = (req.body ?? {}) as { key?: unknown };
-    const key = typeof body.key === 'string' ? body.key : '';
-    if (!/^private\/(order-design|order-receipt)\/[a-zA-Z0-9-]+\.(jpg|png|webp)$/.test(key)) {
-      return res.status(400).json({ error: 'مفتاح الملف غير صالح.' });
+    const body = (req.body ?? {}) as { key?: unknown; keys?: unknown };
+    const keys = Array.isArray(body.keys)
+      ? body.keys.filter((value): value is string => typeof value === 'string')
+      : typeof body.key === 'string' ? [body.key] : [];
+    if (!keys.length || keys.length > 200 || keys.some((key) => !/^private\/(order-design|order-receipt)\/[a-zA-Z0-9-]+\.(jpg|png|webp)$/.test(key))) {
+      return res.status(400).json({ error: 'مفاتيح الملفات غير صالحة.' });
     }
     const { bucket, s3 } = storage();
-    const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 300 });
-    return res.status(200).json({ url });
+    const entries = await Promise.all(keys.map(async (key) => [
+      key,
+      await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 300 }),
+    ] as const));
+    return res.status(200).json({ urls: Object.fromEntries(entries) });
   } catch (error) {
     console.error('R2 signed read failed:', error);
     return res.status(500).json({ error: 'تعذّر تجهيز رابط المرفق.' });
