@@ -1886,8 +1886,13 @@ export async function restoreBackupDeveloper(
         const summary = trimTo(String(p.summary || ''), LIMITS.SUMMARY_MAX);
         if (name.length < 2 || summary.length < 4) continue;
         const rawImg = String(p.imageUrl || '').trim();
+        const imagePurpose = p.category === PROMO_BANNER_CATEGORY
+          ? 'banner'
+          : p.category === SITE_CONTENT_CATEGORY
+            ? 'section'
+            : 'product';
         const safeImg = isSafeImageDataUrl(rawImg)
-          ? rawImg
+          ? await uploadImageToR2(rawImg, imagePurpose)
           : trimTo(rawImg, LIMITS.IMAGE_URL_MAX);
         batch.set(doc(db, 'products', safeId), {
           id: safeId,
