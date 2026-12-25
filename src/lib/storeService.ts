@@ -452,6 +452,144 @@ export function subscribePublicPaymentMethods(
   );
 }
 
+async function uploadImageToR2(raw: string, purpose: 'product' | 'banner' | 'section'): Promise<string> {
+  const value = raw.trim();
+  if (!value.startsWith('data:image/')) return value;
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error('يرجى تسجيل الدخول بحساب الإدارة لرفع الصور.');
+  const token = await currentUser.getIdToken();
+  const response = await fetch('/api/r2/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ purpose, imageDataUrl: value }),
+  });
+  const result = await response.json().catch(() => ({})) as { url?: string; error?: string };
+  if (!response.ok || !result.url) throw new Error(result.error || 'تعذّر رفع الصورة إلى التخزين.');
+  return result.url;
+}
+
+export async function getPrivateOrderImageDataUrl(key: string): Promise<string> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error('يرجى تسجيل الدخول بحساب الإدارة.');
+  const token = await currentUser.getIdToken();
+  const response = await fetch('/api/r2/read-data', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ key }),
+  });
+  const result = await response.json().catch(() => ({})) as { dataUrl?: string; error?: string };
+  if (!response.ok || !result.dataUrl) throw new Error(result.error || 'تعذّر قراءة مرفق الطلب.');
+  return result.dataUrl;
+}
+
+export async function getPrivateOrderImageUrls(keys: string[]): Promise<Record<string, string>> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error('يرجى تسجيل الدخول بحساب الإدارة.');
+  const uniqueKeys = [...new Set(keys)].filter(Boolean).slice(0, 200);
+  if (!uniqueKeys.length) return {};
+  const token = await currentUser.getIdToken();
+  const response = await fetch('/api/r2/sign-read', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ keys: uniqueKeys }),
+  });
+  const result = await response.json().catch(() => ({})) as { urls?: Record<string, string>; error?: string };
+  if (!response.ok || !result.urls) throw new Error(result.error || 'تعذّر فتح مرفقات الطلبات.');
+  return result.urls;
+}
+
+async function uploadPrivateImageToR2(raw: string, purpose: 'order-design' | 'order-receipt'): Promise<string> {
+  const response = await fetch('/api/r2/order-upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ purpose, imageDataUrl: raw }),
+  });
+  const result = await response.json().catch(() => ({})) as { key?: string; error?: string };
+  if (!response.ok || !result.key) throw new Error(result.error || 'تعذّر رفع مرفق الطلب إلى R2.');
+  return result.key;
+}
+
+export async function migrateLegacyStoreImagesToR2Admin(
+  onProgress?: (done: number, total: number, itemName: string) => void
+): Promise<{ migrated: number; skipped: number; failed: number }> {
+  if (!auth.currentUser?.emailVerified) throw new Error('يجب تسجيل الدخول ببريد إدارة موثّق.');
+  const snapshot = await getDocs(collection(db, 'products'));
+  const candidates = snapshot.docs.filter((item) => {
+    const image = item.data().imageUrl;
+    return typeof image === 'string' && image.startsWith('data:image/');
+  });
+  let migrated = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (let index = 0; index < candidates.length; index += 1) {
+    const item = candidates[index];
+    const data = item.data();
+    try {
+      const purpose = data.category === PROMO_BANNER_CATEGORY
+        ? 'banner'
+        : data.category === SITE_CONTENT_CATEGORY
+          ? 'section'
+          : 'product';
+      const url = await uploadImageToR2(String(data.imageUrl), purpose);
+      await updateDoc(doc(db, 'products', item.id), { imageUrl: url, updatedAt: serverTimestamp() });
+      migrated += 1;
+    } catch (error) {
+      failed += 1;
+      console.error('Store image migration failed:', item.id, error);
+    }
+    onProgress?.(index + 1, candidates.length, String(data.name || item.id));
+  }
+  return { migrated, skipped, failed };
+}
+
+export async function migrateLegacyOrderImagesToR2Admin(
+  onProgress?: (done: number, total: number, orderCode: string) => void
+): Promise<{ migrated: number; skipped: number; failed: number }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser?.emailVerified) throw new Error('يجب تسجيل الدخول ببريد إدارة موثّق.');
+  const snapshot = await getDocs(collection(db, 'orders'));
+  const candidates = snapshot.docs.filter((item) => {
+    const data = item.data();
+    return (typeof data.designImageData === 'string' && data.designImageData.startsWith('data:image/') && !data.designImageKey) ||
+      (typeof data.paymentReceiptData === 'string' && data.paymentReceiptData.startsWith('data:image/') && !data.paymentReceiptKey);
+  });
+  let migrated = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (let index = 0; index < candidates.length; index += 1) {
+    const item = candidates[index];
+    const data = item.data();
+    let changed = false;
+    try {
+      if (typeof data.designImageData === 'string' && data.designImageData.startsWith('data:image/') && !data.designImageKey) {
+        const key = await uploadPrivateImageToR2(data.designImageData, 'order-design');
+        await updateDoc(doc(db, 'orders', item.id), {
+          designImageKey: key,
+          designImageData: '',
+          updatedAt: serverTimestamp(),
+        });
+        changed = true;
+      }
+      if (typeof data.paymentReceiptData === 'string' && data.paymentReceiptData.startsWith('data:image/') && !data.paymentReceiptKey) {
+        const key = await uploadPrivateImageToR2(data.paymentReceiptData, 'order-receipt');
+        await updateDoc(doc(db, 'orders', item.id), {
+          paymentReceiptKey: key,
+          paymentReceiptData: '',
+          updatedAt: serverTimestamp(),
+        });
+        changed = true;
+      }
+      if (changed) migrated += 1;
+      else skipped += 1;
+    } catch (error) {
+      failed += 1;
+      console.error('Order attachment migration failed:', item.id, error);
+    }
+    onProgress?.(index + 1, candidates.length, String(data.orderCode || item.id));
+  }
+  return { migrated, skipped, failed };
+}
+
 function sanitizeImageDataUrl(raw?: string): string {
   if (!raw) return '';
   if (raw.length > 320_000) return '';
@@ -503,13 +641,13 @@ export async function submitOrder(
     : 'cod';
   const paymentReference = trimTo(input.paymentReference, LIMITS.PAY_REF_MAX);
   const designImageData = sanitizeImageDataUrl(input.designImageData);
-  const designImageName = designImageData
-    ? trimTo(input.designImageName || 'design-image', 120)
-    : '';
   const paymentReceiptData =
     input.paymentType === 'cod'
       ? ''
       : sanitizeImageDataUrl(input.paymentReceiptData);
+  const designImageName = designImageData
+    ? trimTo(input.designImageName || 'design-image', 120)
+    : '';
   const paymentReceiptName = paymentReceiptData
     ? trimTo(input.paymentReceiptName || 'payment-receipt', 120)
     : '';
@@ -558,6 +696,14 @@ export async function submitOrder(
 
   const path = `orders/${orderId}`;
   try {
+    const [designImageKey, paymentReceiptKey] = await Promise.all([
+      designImageData
+        ? uploadPrivateImageToR2(designImageData, 'order-design')
+        : Promise.resolve(''),
+      paymentReceiptData
+        ? uploadPrivateImageToR2(paymentReceiptData, 'order-receipt')
+        : Promise.resolve(''),
+    ]);
     const phoneHash = await hashPhoneForTracking(customerPhone);
     const productName = trimTo(input.productName, LIMITS.NAME_MAX);
     const variantLabel = trimTo(input.variantLabel, LIMITS.VARIANT_MAX);
@@ -587,9 +733,11 @@ export async function submitOrder(
       paymentMethodName,
       paymentStatus,
       paymentReference,
-      designImageData,
+      designImageData: '',
+      designImageKey,
       designImageName,
-      paymentReceiptData,
+      paymentReceiptData: '',
+      paymentReceiptKey,
       paymentReceiptName,
       notes: trimTo(input.notes, LIMITS.NOTES_MAX),
       adminNote: '',
@@ -777,7 +925,7 @@ export async function saveProductAdmin(input: SaveProductInput): Promise<void> {
 
   const rawImageUrl = input.imageUrl.trim();
   const safeProductImage = isSafeImageDataUrl(rawImageUrl)
-    ? rawImageUrl
+    ? await uploadImageToR2(rawImageUrl, 'product')
     : trimTo(rawImageUrl, LIMITS.IMAGE_URL_MAX);
 
   const payload = {
@@ -1738,8 +1886,13 @@ export async function restoreBackupDeveloper(
         const summary = trimTo(String(p.summary || ''), LIMITS.SUMMARY_MAX);
         if (name.length < 2 || summary.length < 4) continue;
         const rawImg = String(p.imageUrl || '').trim();
+        const imagePurpose = p.category === PROMO_BANNER_CATEGORY
+          ? 'banner'
+          : p.category === SITE_CONTENT_CATEGORY
+            ? 'section'
+            : 'product';
         const safeImg = isSafeImageDataUrl(rawImg)
-          ? rawImg
+          ? await uploadImageToR2(rawImg, imagePurpose)
           : trimTo(rawImg, LIMITS.IMAGE_URL_MAX);
         batch.set(doc(db, 'products', safeId), {
           id: safeId,
@@ -2136,7 +2289,7 @@ export async function savePromoBannerAdmin(
   const safeUrl = sanitizePromoUrl(input.ctaUrl);
   const rawImage = (input.imageUrl || '').trim();
   const safeImage = isSafeImageDataUrl(rawImage)
-    ? rawImage
+    ? await uploadImageToR2(rawImage, 'banner')
     : trimTo(rawImage, LIMITS.IMAGE_URL_MAX);
 
   const safeDiscount = Math.round(clampNum(Number(input.discountPercent) || 0, 0, 100));
@@ -2524,7 +2677,7 @@ export async function saveStoreSectionAdmin(
   const safeName = rawName.length >= 2 ? trimTo(rawName, LIMITS.NAME_MAX) : def.titlePrefix;
   const rawImage = (section.imageUrl || '').trim();
   const safeImage = isSafeImageDataUrl(rawImage)
-    ? rawImage
+    ? await uploadImageToR2(rawImage, 'section')
     : trimTo(rawImage, LIMITS.IMAGE_URL_MAX);
 
   const payload = {

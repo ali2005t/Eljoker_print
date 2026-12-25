@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  CloudUpload,
   Copy,
   Download,
   Image as ImageIcon,
@@ -21,6 +22,10 @@ import {
   deleteOrderAdmin,
   updateOrderAdmin,
   verifyReceiptWithAi,
+  getPrivateOrderImageDataUrl,
+  getPrivateOrderImageUrls,
+  migrateLegacyOrderImagesToR2Admin,
+  migrateLegacyStoreImagesToR2Admin,
 } from '../../lib/storeService';
 import {
   LIMITS,
@@ -131,6 +136,57 @@ export function AdminOrdersTab({
     Record<string, ReceiptVerificationResult>
   >({});
   const [verifyErrors, setVerifyErrors] = useState<Record<string, string>>({});
+  const [migratingAttachments, setMigratingAttachments] = useState(false);
+  const [migrationProgress, setMigrationProgress] = useState('');
+
+  const handleMigrateAttachments = async () => {
+    const confirmed = window.confirm('تنبيه: هذه العملية ستنقل الصور والمرفقات من قاعدة بيانات Firestore الحالية المتصلة بالموقع، وقد تحدّث بيانات المتجر والطلبات الفعلية. لن تُمسح النسخة القديمة إلا بعد التحقق من رفع الملف وتحديث مرجعه. يجب نشر قواعد Firestore المحدثة من الفرع أولًا حتى ينجح نقل مرفقات الطلبات. هل تريد المتابعة؟');
+    if (!confirmed) return;
+    setMigratingAttachments(true);
+    setMigrationProgress('بدء فحص مرفقات الطلبات...');
+    try {
+      const storeResult = await migrateLegacyStoreImagesToR2Admin((done, total, itemName) => {
+        setMigrationProgress(`صور المتجر: ${done} من ${total} — ${itemName}`);
+      });
+      const orderResult = await migrateLegacyOrderImagesToR2Admin((done, total, orderCode) => {
+        setMigrationProgress(`مرفقات الطلبات: ${done} من ${total} — ${orderCode}`);
+      });
+      const migrated = storeResult.migrated + orderResult.migrated;
+      const failed = storeResult.failed + orderResult.failed;
+      onNotify(`اكتمل النقل: ${migrated} عنصر، تعذّر ${failed}.`, failed > 0);
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'تعذّر نقل مرفقات الطلبات.', true);
+    } finally {
+      setMigratingAttachments(false);
+      setMigrationProgress('');
+    }
+  };
+
+  const [attachmentUrls, setAttachmentUrls] = useState<Record<string, { design?: string; receipt?: string }>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    const pending = orders.filter((order) => order.designImageKey || order.paymentReceiptKey);
+    if (!pending.length) {
+      setAttachmentUrls({});
+      return;
+    }
+    const keys = pending.flatMap((order) => [order.designImageKey, order.paymentReceiptKey].filter((key): key is string => Boolean(key)));
+    void getPrivateOrderImageUrls(keys).then((urls) => {
+      if (cancelled) return;
+      setAttachmentUrls(Object.fromEntries(pending.map((order) => [
+        order.id,
+        {
+          design: order.designImageKey ? urls[order.designImageKey] || '' : '',
+          receipt: order.paymentReceiptKey ? urls[order.paymentReceiptKey] || '' : '',
+        },
+      ])));
+    }).catch(() => {
+      if (!cancelled) setAttachmentUrls({});
+    });
+    return () => { cancelled = true; };
+  }, [orders]);
+
   const [previewImage, setPreviewImage] = useState<{
     title: string;
     fileName: string;
@@ -256,8 +312,11 @@ export function AdminOrdersTab({
       const expectedAmount =
         Number(draft.estimatedTotal) || Number(order.estimatedTotal) || 0;
 
+      const receiptDataUrl = order.paymentReceiptKey
+        ? await getPrivateOrderImageDataUrl(order.paymentReceiptKey)
+        : imageDataUrl;
       const result = await verifyReceiptWithAi({
-        imageDataUrl,
+        imageDataUrl: receiptDataUrl,
         orderCode: order.orderCode,
         paymentMethodName: order.paymentMethodName,
         expectedAccount: matchedMethod?.accountDetails ?? '',
@@ -292,6 +351,18 @@ export function AdminOrdersTab({
     <div className="space-y-5">
       {/* Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleMigrateAttachments()}
+            disabled={migratingAttachments}
+            className="min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/15 disabled:opacity-50"
+          >
+            {migratingAttachments ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudUpload className="h-4 w-4" />}
+            {migratingAttachments ? 'جاري نقل المرفقات...' : 'نقل صور المتجر ومرفقات الطلبات إلى R2'}
+          </button>
+          {migrationProgress && <span className="text-[11px] text-white/50">{migrationProgress}</span>}
+        </div>
         <div className="relative w-full lg:w-72 shrink-0 lg:order-2">
           <Search
             className="w-4 h-4 text-white/40 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -502,10 +573,8 @@ export function AdminOrdersTab({
 
                 {/* Uploaded Attachments (Print Design + Payment Receipt) */}
                 {(() => {
-                  const safeDesign = getSafeAttachment(order.designImageData);
-                  const safeReceipt = getSafeAttachment(
-                    order.paymentReceiptData
-                  );
+                  const safeDesign = getSafeAttachment(order.designImageData) || attachmentUrls[order.id]?.design || '';
+                  const safeReceipt = getSafeAttachment(order.paymentReceiptData) || attachmentUrls[order.id]?.receipt || '';
                   if (!safeDesign && !safeReceipt) return null;
                   return (
                     <div className="pt-4 border-t border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -154,8 +154,10 @@ export interface OrderRecord {
   paymentStatus: PaymentStatus;
   paymentReference: string;
   designImageData?: string;
+  designImageKey?: string;
   designImageName?: string;
   paymentReceiptData?: string;
+  paymentReceiptKey?: string;
   paymentReceiptName?: string;
   notes: string;
   adminNote: string;
