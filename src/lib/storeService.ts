@@ -499,12 +499,9 @@ export async function getPrivateOrderImageUrls(keys: string[]): Promise<Record<s
 }
 
 async function uploadPrivateImageToR2(raw: string, purpose: 'order-design' | 'order-receipt'): Promise<string> {
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('يرجى تسجيل الدخول بحساب الإدارة.');
-  const token = await currentUser.getIdToken();
-  const response = await fetch('/api/r2/upload', {
+  const response = await fetch('/api/r2/order-upload', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ purpose, imageDataUrl: raw }),
   });
   const result = await response.json().catch(() => ({})) as { key?: string; error?: string };
@@ -644,13 +641,13 @@ export async function submitOrder(
     : 'cod';
   const paymentReference = trimTo(input.paymentReference, LIMITS.PAY_REF_MAX);
   const designImageData = sanitizeImageDataUrl(input.designImageData);
-  const designImageName = designImageData
-    ? trimTo(input.designImageName || 'design-image', 120)
-    : '';
   const paymentReceiptData =
     input.paymentType === 'cod'
       ? ''
       : sanitizeImageDataUrl(input.paymentReceiptData);
+  const designImageName = designImageData
+    ? trimTo(input.designImageName || 'design-image', 120)
+    : '';
   const paymentReceiptName = paymentReceiptData
     ? trimTo(input.paymentReceiptName || 'payment-receipt', 120)
     : '';
@@ -699,6 +696,14 @@ export async function submitOrder(
 
   const path = `orders/${orderId}`;
   try {
+    const [designImageKey, paymentReceiptKey] = await Promise.all([
+      designImageData
+        ? uploadPrivateImageToR2(designImageData, 'order-design')
+        : Promise.resolve(''),
+      paymentReceiptData
+        ? uploadPrivateImageToR2(paymentReceiptData, 'order-receipt')
+        : Promise.resolve(''),
+    ]);
     const phoneHash = await hashPhoneForTracking(customerPhone);
     const productName = trimTo(input.productName, LIMITS.NAME_MAX);
     const variantLabel = trimTo(input.variantLabel, LIMITS.VARIANT_MAX);
@@ -728,9 +733,11 @@ export async function submitOrder(
       paymentMethodName,
       paymentStatus,
       paymentReference,
-      designImageData,
+      designImageData: '',
+      designImageKey,
       designImageName,
-      paymentReceiptData,
+      paymentReceiptData: '',
+      paymentReceiptKey,
       paymentReceiptName,
       notes: trimTo(input.notes, LIMITS.NOTES_MAX),
       adminNote: '',
