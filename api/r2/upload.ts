@@ -1,4 +1,4 @@
-import firebaseConfig from './firebaseConfig';
+import firebaseConfig from './firebaseConfig.js';
 import { randomUUID } from 'node:crypto';
 import { HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
