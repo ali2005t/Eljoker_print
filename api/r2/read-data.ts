@@ -1,5 +1,5 @@
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import firebaseConfig from './firebaseConfig';
+import firebaseConfig from './firebaseConfig.js';
 
 type VercelRequest = { method?: string; headers: Record<string, string | string[] | undefined>; body?: unknown };
 type VercelResponse = { status(code: number): VercelResponse; json(value: unknown): void; setHeader(name: string, value: string): void };
