@@ -1,7 +1,15 @@
 {
   "rewrites": [
     {
-      "source": "/((?!api/).*)",
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemap"
+    },
+    {
+      "source": "/product/:id",
+      "destination": "/api/og-product?id=:id"
+    },
+    {
+      "source": "/((?!api/|sitemap\\.xml).*)",
       "destination": "/index.html"
     }
   ]

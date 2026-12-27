@@ -4,6 +4,14 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  CANONICAL_ORIGIN,
+  buildSitemapXml,
+  fetchAllSeoProducts,
+  fetchSeoProductById,
+  injectProductSeoIntoHtml,
+  isValidProductId,
+} from './api/_lib/seo.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -171,7 +179,62 @@ function sanitizeText(val: unknown, maxLen: number): string {
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '12mb' }));
+
+  // Vercel runs files under api/ as serverless functions. The local Express
+  // server needs to dispatch those handlers itself; otherwise Vite treats
+  // requests such as /api/r2/image.ts as browser modules and shows a parse
+  // error overlay.
+  const r2ApiHandlers = await Promise.all([
+    import('./api/r2/image.ts'),
+    import('./api/r2/upload.ts'),
+    import('./api/r2/order-upload.ts'),
+    import('./api/r2/read-data.ts'),
+    import('./api/r2/sign-read.ts'),
+  ]);
+  const r2ApiRoutes = [
+    { paths: ['/api/r2/image', '/api/r2/image.ts'], handler: r2ApiHandlers[0].default },
+    { paths: ['/api/r2/upload', '/api/r2/upload.ts'], handler: r2ApiHandlers[1].default },
+    { paths: ['/api/r2/order-upload', '/api/r2/order-upload.ts'], handler: r2ApiHandlers[2].default },
+    { paths: ['/api/r2/read-data', '/api/r2/read-data.ts'], handler: r2ApiHandlers[3].default },
+    { paths: ['/api/r2/sign-read', '/api/r2/sign-read.ts'], handler: r2ApiHandlers[4].default },
+  ];
+  for (const route of r2ApiRoutes) {
+    app.all(route.paths, (req, res) => {
+      void (
+        route.handler as (
+          r: {
+            method?: string;
+            headers: Record<string, string | string[] | undefined>;
+            body?: unknown;
+            query?: Record<string, string | string[] | undefined>;
+          },
+          s: Response
+        ) => Promise<unknown>
+      )(
+        {
+          method: req.method,
+          headers: req.headers as Record<string, string | string[] | undefined>,
+          body: req.body,
+          query: req.query as Record<string, string | string[] | undefined>,
+        },
+        res
+      );
+    });
+  }
+
+  app.get('/sitemap.xml', async (_req: Request, res: Response) => {
+    try {
+      const products = await fetchAllSeoProducts();
+      const xml = buildSitemapXml(products, CANONICAL_ORIGIN);
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.status(200).send(xml);
+    } catch (err) {
+      console.error('Sitemap generation failed:', err);
+      res.status(500).send('Unable to generate sitemap.');
+    }
+  });
 
   app.post('/api/verify-receipt', async (req: Request, res: Response) => {
     try {
@@ -351,10 +414,38 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    app.get('/product/:id', async (req: Request, res: Response, next) => {
+      try {
+        const rawId = String(req.params.id || '').trim();
+        if (!isValidProductId(rawId)) return next();
+        const template = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, template);
+        const product = await fetchSeoProductById(rawId);
+        const html = product
+          ? injectProductSeoIntoHtml(transformed, product, CANONICAL_ORIGIN)
+          : transformed;
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
+    app.get('/product/:id', async (req: Request, res: Response) => {
+      const baseHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
+      const rawId = String(req.params.id || '').trim();
+      const product = isValidProductId(rawId)
+        ? await fetchSeoProductById(rawId)
+        : null;
+      const html = product
+        ? injectProductSeoIntoHtml(baseHtml, product, CANONICAL_ORIGIN)
+        : baseHtml;
+      res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+    });
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });

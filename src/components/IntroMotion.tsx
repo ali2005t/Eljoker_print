@@ -62,15 +62,6 @@ export function IntroMotion({ onFinish, forcePlayKey = 0 }: IntroMotionProps) {
 
   if (phase === 'done') return null;
 
-  const handleSkip = () => {
-    setPhase('exiting');
-    window.setTimeout(() => {
-      document.body.style.overflow = '';
-      setPhase('done');
-      onFinish?.();
-    }, 380);
-  };
-
   return (
     <div
       aria-label={`مقدمة ${siteConfig.brandName}`}
@@ -183,15 +174,6 @@ export function IntroMotion({ onFinish, forcePlayKey = 0 }: IntroMotionProps) {
           {siteConfig.domain || 'eljoker_print.online'}
         </p>
       </div>
-
-      {/* Skip control */}
-      <button
-        type="button"
-        onClick={handleSkip}
-        className="fixed bottom-5 left-5 z-50 min-h-[40px] px-4 py-1.5 rounded-lg border border-white/20 bg-[#0B0B0D]/75 backdrop-blur-sm hover:border-[#FF6A13] text-xs font-bold text-white/85 hover:text-white transition-colors"
-      >
-        تخطي المقدمة
-      </button>
     </div>
   );
 }

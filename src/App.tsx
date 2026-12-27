@@ -23,6 +23,7 @@ import { Stamps } from './components/Stamps';
 import { WhyUs } from './components/WhyUs';
 import { WorkshopBanner } from './components/WorkshopBanner';
 import { StoreProvider, useStore } from './context/StoreContext';
+import { applyDefaultSeo, applyProductSeo } from './lib/seo';
 import {
   getSubscriptionStatus,
   isAdminMaintenanceActive,
@@ -252,26 +253,35 @@ function AppShell() {
   const isAdminMaintLocked = isAdminMaintenanceActive(adminMaintenance, nowMs);
   const isSiteLocked = isDevLocked || isAdminMaintLocked;
 
+const DEFAULT_SEO_DESCRIPTION =
+  'دروع تكريم، أختام، بانرات، فيستات أمن صناعي ويونيفورم وطباعة لوجو بجودة عالية وألوان ثابتة مع توصيل لجميع محافظات مصر.';
+
   useEffect(() => {
     if (route.view === 'dev') {
-      document.title = `لوحة المطوّر | ${siteConfig.brandName}`;
+      applyDefaultSeo(`لوحة المطوّر | ${siteConfig.brandName}`, DEFAULT_SEO_DESCRIPTION, '/dev');
       return;
     }
     if (isSiteLocked) {
-      document.title = `صيانة وتحديث | ${siteConfig.brandName}`;
+      applyDefaultSeo(`صيانة وتحديث | ${siteConfig.brandName}`, DEFAULT_SEO_DESCRIPTION, '/');
       return;
     }
     if (route.view === 'admin') {
-      document.title = `لوحة التحكم | ${siteConfig.brandName}`;
+      applyDefaultSeo(`لوحة التحكم | ${siteConfig.brandName}`, DEFAULT_SEO_DESCRIPTION, '/admin');
       return;
     }
     if (route.view === 'track' && siteConfig.featureOrderTracking !== false) {
-      document.title = `تتبع الطلب | ${siteConfig.brandName}`;
+      applyDefaultSeo(`تتبع الطلب | ${siteConfig.brandName}`, 'تتبع حالة طلبك وموعد التسليم في الجوكر برنت.', '/track');
       return;
     }
-    document.title = activeProduct
-      ? `${activeProduct.name} | ${siteConfig.brandName}`
-      : `${siteConfig.brandName} | طباعة ودروع تكريم وأختام وفيستات أمن صناعي`;
+    if (activeProduct) {
+      applyProductSeo(activeProduct, siteConfig.brandName);
+      return;
+    }
+    applyDefaultSeo(
+      `${siteConfig.brandName} | طباعة ودروع تكريم وأختام وفيستات أمن صناعي`,
+      DEFAULT_SEO_DESCRIPTION,
+      '/'
+    );
   }, [
     activeProduct,
     route.view,

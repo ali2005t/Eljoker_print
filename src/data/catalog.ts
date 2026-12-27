@@ -23,8 +23,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
-export const SITE_DOMAIN = 'eljoker_print.online';
-export const SITE_URL = 'https://eljoker_print.online';
+export const SITE_DOMAIN = 'eljokerprint.online';
+export const SITE_URL = 'https://eljokerprint.online';
 export const WHATSAPP_NUMBER_INTL = '201142288411';
 export const WHATSAPP_NUMBER_LOCAL = '01142288411';
 export const GOOGLE_MAPS_SHORT_URL = 'https://maps.app.goo.gl/htWuHJ2WD3QrCvrT6?g_st=awb';
